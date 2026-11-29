@@ -1,6 +1,6 @@
 import { AuditLogEvent, PermissionFlagsBits } from 'discord.js';
 import { bool, int, list, csvWords, env } from '../core/config.js';
-import { sendLog } from '../core/brand.js';
+import { brandedEmbed, sendLog, toComponentsV2Payload } from '../core/brand.js';
 import { isStaff } from '../core/permissions.js';
 
 const joinWindows = new Map();
@@ -284,14 +284,28 @@ async function updateHoneypotNotice(guild, ctx) {
   }
 
   const totalBans = Number(ctx.db.get('securityStats', 'honeypotTotalBans', 0));
-  const content = [
-    '⛔ **SCHREIBE NICHT IN DIESEN CHANNEL!**',
-    '',
-    'Dieser Kanal ist ein Honeypot-Schutzkanal von Rheinland Netzwerk.',
-    'Wenn du hier schreibst oder eine App auslöst, werden deine Nachrichten der letzten 24 Stunden auf den vom Schutzsystem verwalteten Servern gelöscht und du erhältst einen permanenten Projektausschluss von Rheinland Netzwerk.',
-    '',
-    '**Bisher dauerhaft ausgeschlossene Personen: ' + totalBans + '**',
-  ].join('\n');
+  const embed = brandedEmbed(
+    '⛔ HONEYPOT-SCHUTZ – NICHT SCHREIBEN!',
+    [
+      'Dieser Kanal ist ein geschützter Honeypot-Kanal von **Rheinland Netzwerk**.',
+      '',
+      '**Schreibe hier keine Nachrichten und löse keine App aus.** Jede Nachricht oder App-Interaktion in diesem Kanal löst den permanenten Projektausschluss aus.',
+      '',
+      'Deine Nachrichten der letzten **24 Stunden** werden auf den vom Schutzsystem verwalteten Servern zur Löschung markiert. Du wirst dauerhaft von Rheinland Netzwerk und den durch das Schutzsystem verwalteten Projekten ausgeschlossen.',
+    ].join('\n'),
+    {
+      fields: [
+        {
+          name: 'Dauerhafter Projektausschluss',
+          value: 'Eine Nutzung dieses Kanals führt zum permanenten Ausschluss.',
+        },
+        {
+          name: 'Bisher dauerhaft ausgeschlossene Personen',
+          value: '**' + totalBans + '**',
+        },
+      ],
+    },
+  );
 
   const panelKey = 'honeypot-warning:' + guild.id;
   const savedId = ctx.db.get('panels', panelKey);
@@ -299,16 +313,28 @@ async function updateHoneypotNotice(guild, ctx) {
   if (!warning) {
     const recent = await channel.messages.fetch({ limit: 100 }).catch(() => null);
     warning = recent
-      ? [...recent.values()].find((message) =>
-        message.author?.id === ctx.client.user.id
-        && message.content?.startsWith('⛔ **SCHREIBE NICHT IN DIESEN CHANNEL!**'))
+      ? [...recent.values()].find((message) => {
+        if (message.author?.id !== ctx.client.user.id) return false;
+        if (message.content?.includes('SCHREIBE NICHT IN DIESEN CHANNEL')) return true;
+        const components = (message.components ?? []).map((component) => component.toJSON?.() ?? component);
+        return JSON.stringify(components).includes('HONEYPOT-SCHUTZ');
+      })
       : null;
   }
 
+  const payload = toComponentsV2Payload({
+    embeds: [embed],
+    allowedMentions: { parse: [] },
+  });
   if (warning) {
-    await warning.edit({ content, allowedMentions: { parse: [] } });
+    // When converting the old plain-text notice, explicitly clear classic fields.
+    await warning.edit({
+      ...payload,
+      content: null,
+      embeds: [],
+    });
   } else {
-    warning = await channel.send({ content, allowedMentions: { parse: [] } });
+    warning = await channel.send(payload);
   }
   await ctx.db.set('panels', panelKey, warning.id);
 }
