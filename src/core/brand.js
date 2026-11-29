@@ -143,13 +143,31 @@ export function toComponentsV2Payload(payload, { attachments = [] } = {}) {
 
 export function toComponentsV2MessageEdit(message) {
   const attachments = [...(message.attachments?.values?.() ?? [])];
-  const payload = toComponentsV2Payload({
-    content: message.content || undefined,
-    embeds: message.embeds,
-    components: message.components,
-    flags: COMPONENTS_V2_FLAG,
-    allowedMentions: { parse: [] },
-  }, { attachments });
+  const isV2 = Boolean((message.flags?.bitfield ?? 0) & COMPONENTS_V2_FLAG);
+  let payload;
+
+  if (isV2) {
+    // When the layout revision changes, re-edit already migrated messages too.
+    // Re-apply a null accent to every container while preserving all text,
+    // media references, action rows, select menus and attachments.
+    const components = (message.components ?? []).map((component) => {
+      const data = serializeComponent(component);
+      return data?.type === 17 ? { ...data, accent_color: null } : data;
+    });
+    payload = {
+      flags: COMPONENTS_V2_FLAG,
+      components,
+      allowedMentions: { parse: [] },
+    };
+  } else {
+    payload = toComponentsV2Payload({
+      content: message.content || undefined,
+      embeds: message.embeds,
+      components: message.components,
+      flags: COMPONENTS_V2_FLAG,
+      allowedMentions: { parse: [] },
+    }, { attachments });
+  }
 
   if (attachments.length) {
     payload.attachments = attachments.map((attachment) => ({
@@ -159,48 +177,6 @@ export function toComponentsV2MessageEdit(message) {
     }));
   }
   return payload;
-}
-
-const assetRules = [
-  [/ticket/i, 'Ticket.png'],
-  [/verifizierung|sicherheitsprüfung/i, 'Verify.png'],
-  [/fraktionsbewerbung|fraktionsbeantragung/i, 'Fraktionsbewerbung.png'],
-  [/bewerbung/i, 'Bewerbung.png'],
-  [/voraussetzungen/i, 'Voraussetzungen.png'],
-  [/fraktionsliste|fraktionen/i, 'Fraktionen.png'],
-  [/fraktions-news|fraktionsnews/i, 'Fraktionsnews.png'],
-  [/fraktion beantragen|fraktionsbeantragung/i, 'Fraktionsbewerbung.png'],
-  [/bug/i, 'Bug.png'],
-  [/einführung/i, 'Einfuehrung.png'],
-  [/selfroles/i, 'Selfroles.png'],
-  [/schichtsystem/i, 'Schichtsystem.png'],
-  [/schichtübersicht|teamübersicht/i, 'Schichtuebersicht.png'],
-  [/vorschläge/i, 'Vorschlaege.png'],
-  [/discord-regelwerk/i, 'Discord-Regelwerk.png'],
-  [/ingame-regelwerk/i, 'Ingame-Regelwerk.png'],
-  [/team-regelwerk/i, 'Team-Regelwerk.png'],
-  [/content-creator-regelwerk/i, 'Content-Creator-Regelwerk.png'],
-  [/server-code/i, 'Servercode.png'],
-  [/safezones/i, 'Safezones.png'],
-  [/mitglied ausgetreten|verlassen/i, 'Verlassen.png'],
-  [/faq/i, 'FAQ.png'],
-  [/teamliste/i, 'Teamliste.png'],
-  [/teambesprechung/i, 'Teambesprechung.png'],
-  [/ankündigung|neuigkeiten|zeitung|news/i, 'News.png'],
-  [/leitstelle|einsatz/i, 'Leitstelle.png'],
-  [/support/i, 'Support.png'],
-  [/hilfe|befehle/i, 'Hilfe.png'],
-  [/bot-nachricht|nachricht von rheinland/i, 'Botnachricht.png'],
-  [/ic-rechte|ic rechte/i, 'IC-Rechte.png'],
-  [/moderation|verwarnung|timeout|ban|kick/i, 'Moderation.png'],
-];
-
-function assetFor(title, channelEnv = '') {
-  if (channelEnv === 'VERIFY_CHANNEL_ID') return 'Verify.png';
-  if (channelEnv === 'WELCOME_CHANNEL_ID') return 'Willkommen.png';
-  if (channelEnv === 'BOOST_CHANNEL_ID') return 'Boot.png';
-  const rule = assetRules.find(([pattern]) => pattern.test(String(title ?? '')));
-  return rule?.[1] ?? null;
 }
 
 export async function attachAsset(payload, title, channelEnv = '') {

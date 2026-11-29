@@ -88,7 +88,8 @@ export default {
         for (const message of messages) {
           scanned += 1;
           const isV2 = Boolean((message.flags?.bitfield ?? 0) & COMPONENTS_V2_FLAG);
-          if (message.author?.id !== botId || !message.embeds?.length || isV2) continue;
+          const hasClassicEmbeds = Boolean(message.embeds?.length);
+          if (message.author?.id !== botId || (!hasClassicEmbeds && !isV2)) continue;
 
           try {
             await message.edit(toComponentsV2MessageEdit(message));
