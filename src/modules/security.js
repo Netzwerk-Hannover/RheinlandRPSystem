@@ -221,7 +221,7 @@ async function checkNuke(guild, type, target, ctx) {
   }
 }
 
-async function applyProjectExclusion(userId, sourceGuild, ctx, reason) {
+async function applyProjectExclusion(userId, sourceGuild, ctx, reason, countAsPerson = true) {
   const existing = ctx.db.get('projectExclusions', userId, null);
   const knownGuilds = new Map([...ctx.client.guilds.cache.values()].map((guild) => [guild.id, guild]));
   if (sourceGuild) knownGuilds.set(sourceGuild.id, sourceGuild);
@@ -251,10 +251,12 @@ async function applyProjectExclusion(userId, sourceGuild, ctx, reason) {
       createdAt: Date.now(),
       bannedGuildIds: [],
       countedAsBan: false,
+      countAsPerson,
     };
+    record.countAsPerson = record.countAsPerson !== false && countAsPerson;
     record.bannedGuildIds = [...new Set([...(record.bannedGuildIds ?? []), ...newlyBannedGuildIds])];
     record.updatedAt = Date.now();
-    if (record.bannedGuildIds.length > 0 && !record.countedAsBan) {
+    if (record.countAsPerson && record.bannedGuildIds.length > 0 && !record.countedAsBan) {
       data.securityStats.honeypotTotalBans = Number(data.securityStats.honeypotTotalBans ?? 0) + 1;
       record.countedAsBan = true;
     }
@@ -315,7 +317,8 @@ async function enforceProjectExclusion(member, ctx) {
   const record = ctx.db.get('projectExclusions', member.id, null);
   if (!record) return false;
   const reason = 'Rheinland Netzwerk: permanenter, projektweiter Honeypot-Ausschluss';
-  const result = await applyProjectExclusion(member.id, member.guild, ctx, reason);
+  const result = await applyProjectExclusion(member.id, member.guild, ctx, reason, record.countAsPerson !== false);
+  await updateHoneypotNotice(member.guild, ctx);
   await sendLog(
     ctx,
     'SERVER_LOG_CHANNEL_ID',
@@ -329,8 +332,8 @@ async function enforceProjectExclusion(member, ctx) {
 async function triggerHoneypot(message, ctx) {
   const invokingUserId = message.interactionMetadata?.user?.id
     ?? message.interaction?.user?.id
-    ?? message.author.id;
-  const key = message.guild.id + ':' + invokingUserId;
+    ?? (message.author.bot ? null : message.author.id);
+  const key = message.guild.id + ':' + (invokingUserId ?? message.author.id);
   if (honeypotProcessing.has(key)) {
     await message.delete().catch(() => null);
     return;
@@ -342,7 +345,9 @@ async function triggerHoneypot(message, ctx) {
     // Permanently exclude the triggering user from every server where this bot
     // is installed. Discord is asked to remove their last 24 hours of messages
     // in each of those servers as part of the ban.
-    result = await applyProjectExclusion(invokingUserId, message.guild, ctx, reason);
+    if (invokingUserId) {
+      result = await applyProjectExclusion(invokingUserId, message.guild, ctx, reason, true);
+    }
 
     if (message.author.bot && message.author.id !== ctx.client.user.id && message.author.id !== invokingUserId) {
       await applyProjectExclusion(
@@ -350,6 +355,7 @@ async function triggerHoneypot(message, ctx) {
         message.guild,
         ctx,
         reason + ' (nicht freigegebene App)',
+        false,
       );
       await removeForeignApplications(message.guild, ctx);
     }
@@ -370,7 +376,7 @@ async function triggerHoneypot(message, ctx) {
       ctx,
       'SERVER_LOG_CHANNEL_ID',
       'Honeypot ausgelöst • Projektausschluss',
-      'Auslösender Nutzer: ' + invokingUserId +
+      'Auslösender Nutzer: ' + (invokingUserId ?? 'nicht ermittelbar') +
       '\nNachrichten-/App-Autor: ' + message.author.tag + ' (' + message.author.id + ')' +
       '\nKanal: <#' + message.channelId + '>' +
       '\nErfolgreich gesperrte Server: ' + result.bannedGuildIds.length +
