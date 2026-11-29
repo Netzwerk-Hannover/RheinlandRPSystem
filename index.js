@@ -176,6 +176,18 @@ client.once(Events.ClientReady, async (readyClient) => {
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
     if (interaction.isChatInputCommand()) {
+      const expectedApplicationId = env('COMMAND_APPLICATION_ID', '1570178253589577869');
+      const allowedChannelId = env('COMMAND_CHANNEL_ID', '1576642690752454696');
+      const configuredGuildId = env('GUILD_ID');
+      if (client.application?.id !== expectedApplicationId || interaction.applicationId !== expectedApplicationId) {
+        logger.warn('[COMMANDS] Interaktion mit nicht freigegebener Application-ID abgewiesen.');
+        await interaction.reply({ content: 'Diese Anwendung ist auf Rheinland Netzwerk nicht freigegeben.', ephemeral: true }).catch(() => null);
+        return;
+      }
+      if (!interaction.guildId || interaction.guildId !== configuredGuildId || interaction.channelId !== allowedChannelId) {
+        await interaction.reply({ content: 'Befehle sind ausschließlich in <#' + allowedChannelId + '> auf diesem Server erlaubt.', ephemeral: true }).catch(() => null);
+        return;
+      }
       const module = commandMap.get(interaction.commandName);
       if (!module?.execute) { await interaction.reply({ content: 'Dieser Befehl ist derzeit nicht verfügbar.', ephemeral: true }); return; }
       await module.execute(interaction, ctx);
@@ -205,7 +217,9 @@ const eventBindings = [
   [Events.ChannelCreate, 'onChannelCreate'],
   [Events.ChannelDelete, 'onChannelDelete'],
   [Events.RoleCreate, 'onRoleCreate'],
+  [Events.RoleUpdate, 'onRoleUpdate'],
   [Events.RoleDelete, 'onRoleDelete'],
+  [Events.GuildIntegrationsUpdate, 'onGuildIntegrationsUpdate'],
   [Events.GuildBanAdd, 'onGuildBanAdd'],
   [Events.GuildBanRemove, 'onGuildBanRemove'],
   [Events.VoiceStateUpdate, 'onVoiceStateUpdate'],
@@ -244,7 +258,7 @@ process.on('uncaughtException', (error) => {
 async function shutdown(signal) {
   ctx.shuttingDown = true;
   logger.warn(`[SHUTDOWN] ${signal} empfangen.`);
-  for (const timer of [ctx.shiftTimer, ctx.meetingTimer, ctx.teamListTimer]) if (timer) clearInterval(timer);
+  for (const timer of [ctx.shiftTimer, ctx.meetingTimer, ctx.teamListTimer, ctx.backupTimer]) if (timer) clearInterval(timer);
   client.destroy();
   process.exit(0);
 }
