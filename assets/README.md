@@ -22,7 +22,6 @@ Lege die PNG-Dateien direkt in diesen Ordner. Die Dateinamen müssen exakt so ge
 ## Community und Support
 - `Ticket.png` – Ticket-Panel und Ticket-Nachrichten.
 - `Support.png` – Support-Protokolle.
-- `FAQ.png` – FAQ-Forum-Beiträge und FAQ-Antwort.
 - `Bug.png` – Bug-Panel und Fehlerberichte.
 - `Vorschlaege.png` – Vorschlags-Panel und Vorschläge.
 

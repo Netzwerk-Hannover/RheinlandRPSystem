@@ -1,135 +1,373 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { env, teamHierarchyRoleIds } from '../core/config.js';
-import { sendLog } from '../core/brand.js';
-import { canManageTeamMember, requireStaff } from '../core/permissions.js';
+import { applicationEmojiText } from '../core/emojis.js';
+import { attachAsset, brandedEmbed, toComponentsV2Payload } from '../core/brand.js';
+import { requireTeamManagement } from '../core/permissions.js';
 
-const userOption = (builder) => builder.addUserOption((o) => o.setName('mitglied').setDescription('Betroffenes Teammitglied').setRequired(true));
-const hasAdministratorPermission = (member) => member?.permissions?.has(PermissionFlagsBits.Administrator);
+const WARNING_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+const TEAM_UPDATE_PING_ROLE_ID = '1572615494589087857';
+
+const personOption = (builder) => builder.addUserOption((o) =>
+  o.setName('person').setDescription('Betroffene Person').setRequired(true));
+const reasonOption = (builder) => builder.addStringOption((o) =>
+  o.setName('grund').setDescription('Begründung für die Teamaktion').setRequired(true).setMaxLength(800));
+
+const commands = [
+  personOption(new SlashCommandBuilder().setName('teamjoin').setDescription('Nimmt eine Person in das Team auf'))
+    .addRoleOption((o) => o.setName('rolle').setDescription('Neue Teamrolle').setRequired(true))
+    .addRoleOption((o) => o.setName('zusatzrolle').setDescription('Optionale zusätzliche Teamrolle').setRequired(false))
+    .addStringOption((o) => o.setName('grund').setDescription('Grund für den Teambeitritt').setRequired(true).setMaxLength(800))
+    .toJSON(),
+  personOption(new SlashCommandBuilder().setName('teamkick').setDescription('Entfernt eine Person aus dem Team'))
+    .addRoleOption((o) => o.setName('rolle').setDescription('Zu entfernende Teamrolle').setRequired(true))
+    .addRoleOption((o) => o.setName('zusatzrolle').setDescription('Optionale zusätzliche Rolle zum Entfernen').setRequired(false))
+    .addStringOption((o) => o.setName('grund').setDescription('Grund für den Team-Austritt').setRequired(true).setMaxLength(800))
+    .toJSON(),
+  personOption(new SlashCommandBuilder().setName('uprank').setDescription('Befördert eine Person auf eine höhere Teamrolle'))
+    .addRoleOption((o) => o.setName('alte_rolle').setDescription('Bisherige Teamrolle').setRequired(true))
+    .addRoleOption((o) => o.setName('neue_rolle').setDescription('Neue, höhere Teamrolle').setRequired(true))
+    .addStringOption((o) => o.setName('grund').setDescription('Grund der Beförderung').setRequired(true).setMaxLength(800))
+    .toJSON(),
+  personOption(new SlashCommandBuilder().setName('derank').setDescription('Stuft eine Person auf eine niedrigere Teamrolle zurück'))
+    .addRoleOption((o) => o.setName('neue_rolle').setDescription('Neue, niedrigere Teamrolle').setRequired(true))
+    .addRoleOption((o) => o.setName('alte_rolle').setDescription('Bisherige Teamrolle').setRequired(true))
+    .addStringOption((o) => o.setName('grund').setDescription('Grund der Herabstufung').setRequired(true).setMaxLength(800))
+    .toJSON(),
+  personOption(new SlashCommandBuilder().setName('teamwarn').setDescription('Vergibt eine Teamverwarnung für 30 Tage'))
+    .addStringOption((o) => o.setName('stufe').setDescription('Welche Warnrolle soll vergeben werden?').setRequired(true)
+      .addChoices({ name: 'Warnung 1', value: '1' }, { name: 'Warnung 2', value: '2' }, { name: 'Warnung 3', value: '3' }))
+    .addStringOption((o) => o.setName('grund').setDescription('Grund der Verwarnung').setRequired(true).setMaxLength(800))
+    .toJSON(),
+];
+
+function icon(ctx, key) {
+  return applicationEmojiText(ctx, key);
+}
+
+function protectedExtraRoleIds() {
+  return [
+    ...teamHierarchyRoleIds(),
+    env('TEAM_MANAGEMENT_COMMAND_ROLE_ID', '1572615490902294616'),
+    env('TEAM_UPDATE_PING_ROLE_ID', '1572615494589087857'),
+    env('SERVER_TEAM_ROLE_ID'),
+    env('HIGH_TEAM_ROLE_ID'),
+    env('ON_DUTY_ROLE_ID'),
+    env('RESIDENT_ROLE_ID'),
+    env('TEAM_WARN_1_ROLE_ID'),
+    env('TEAM_WARN_2_ROLE_ID'),
+    env('TEAM_WARN_3_ROLE_ID'),
+  ].filter(Boolean);
+}
+
+function roleCanBeManaged(role, botMember) {
+  return Boolean(role && !role.managed && botMember?.permissions?.has(PermissionFlagsBits.ManageRoles) && role.position < botMember.roles.highest.position);
+}
+
+async function getTarget(interaction) {
+  const user = interaction.options.getUser('person', true);
+  return interaction.guild.members.fetch(user.id).catch(() => null);
+}
+
+async function sendTeamActionLog(ctx, title, description) {
+  const channelId = env('TEAM_LOG_CHANNEL_ID');
+  if (!channelId) {
+    ctx.logger.warn('[TEAM] TEAM_LOG_CHANNEL_ID fehlt; Teamaktion wurde nicht in Discord protokolliert.');
+    return null;
+  }
+
+  try {
+    const channel = await ctx.client.channels.fetch(channelId);
+    if (!channel?.isTextBased()) throw new Error('Team-Log-Kanal ist nicht textbasiert oder nicht erreichbar.');
+
+    const pingRoleId = env('TEAM_UPDATE_PING_ROLE_ID', TEAM_UPDATE_PING_ROLE_ID);
+    const status = icon(ctx, 'updateHammers');
+    const embed = brandedEmbed(`${status ? status + ' ' : ''}${title}`, description);
+    const payload = await attachAsset({
+      content: pingRoleId ? `<@${pingRoleId}>` : undefined,
+      embeds: [embed],
+      allowedMentions: { parse: [], users: [], roles: pingRoleId ? [pingRoleId] : [] },
+    }, title);
+    return await channel.send(toComponentsV2Payload(payload));
+  } catch (error) {
+    ctx.logger.error('[TEAM] Teamaktion konnte nicht protokolliert werden: ' + error.message);
+    return null;
+  }
+}
+
+async function replyError(interaction, ctx, message) {
+  const mark = icon(ctx, 'xAnimatedRed');
+  await interaction.reply({ content: `${mark ? mark + ' ' : ''}${message}`, ephemeral: true });
+}
+
+async function validateTeamRole(interaction, role, botMember) {
+  const configured = teamHierarchyRoleIds();
+  if (!configured.includes(role.id)) return 'Die ausgewählte Rolle ist nicht als Teamrang in der Konfiguration hinterlegt.';
+  if (!roleCanBeManaged(role, botMember)) return 'Die Rolle kann nicht verwaltet werden. Prüfe Rollen verwalten und die Position der Bot-Rolle.';
+  return null;
+}
+
+async function expireWarnings(ctx) {
+  if (ctx.teamWarningSweepRunning) return;
+  ctx.teamWarningSweepRunning = true;
+  try {
+    const now = Date.now();
+    const guildId = env('GUILD_ID');
+    const guild = guildId ? await ctx.client.guilds.fetch(guildId).catch(() => null) : null;
+
+    for (const [userId, storedWarning] of ctx.db.all('teamWarnings')) {
+      let warning = storedWarning;
+      if (Array.isArray(warning) && warning.length) {
+        const latest = warning[warning.length - 1];
+        const level = Math.min(warning.length, 3);
+        const roleId = env('TEAM_WARN_' + level + '_ROLE_ID');
+        const createdAt = Number(latest?.at) || 0;
+        warning = {
+          level,
+          roleId,
+          reason: latest?.reason ?? 'Historische Teamverwarnung',
+          by: latest?.by ?? null,
+          guildId: env('GUILD_ID'),
+          createdAt,
+          expiresAt: createdAt ? createdAt + WARNING_DURATION_MS : now,
+        };
+        await ctx.db.set('teamWarningHistory', userId, storedWarning);
+        await ctx.db.set('teamWarnings', userId, warning);
+      }
+      if (!warning || !Number.isFinite(warning.expiresAt) || warning.expiresAt > now) continue;
+
+      const member = guild ? await guild.members.fetch(userId).catch(() => null) : null;
+      const role = guild && warning.roleId ? await guild.roles.fetch(warning.roleId).catch(() => null) : null;
+
+      if (!guild) {
+        ctx.logger.warn('[TEAM-WARN] Guild konnte nicht geladen werden; Ablaufprüfung wird später wiederholt.');
+        return;
+      }
+      try {
+        if (member?.roles.cache.has(warning.roleId)) {
+          if (!role) {
+            ctx.logger.warn(`[TEAM-WARN] Warnrolle ${warning.roleId} existiert nicht mehr; veralteter Eintrag wird entfernt.`);
+          } else {
+            if (!role.editable) throw new Error('Die Warnrolle kann wegen der Bot-Rollenhierarchie nicht entfernt werden.');
+            await member.roles.remove(role, 'Automatischer Ablauf der Teamverwarnung nach 30 Tagen');
+          }
+        }
+        await ctx.db.delete('teamWarnings', userId);
+        await sendTeamActionLog(ctx, 'Teamverwarnung abgelaufen', `Person: <@${userId}>\nWarnstufe: ${warning.level ?? 'Unbekannt'}\nUrsprünglicher Grund: ${warning.reason ?? 'Nicht hinterlegt'}\nAutomatisch entfernt am: <t:${Math.floor(now / 1000)}:F>`);
+      } catch (error) {
+        ctx.logger.warn(`[TEAM-WARN] Ablauf für ${userId} fehlgeschlagen und wird erneut versucht: ${error.message}`);
+      }
+    }
+  } finally {
+    ctx.teamWarningSweepRunning = false;
+  }
+}
+
+async function handleTeamJoin(interaction, ctx, target, reason) {
+  const teamRole = interaction.options.getRole('rolle', true);
+  const extraRole = interaction.options.getRole('zusatzrolle');
+  const botMember = interaction.guild.members.me
+    ?? await interaction.guild.members.fetch(ctx.client.user.id).catch(() => null);
+
+  const invalidTeamRole = await validateTeamRole(interaction, teamRole, botMember);
+  if (invalidTeamRole) return replyError(interaction, ctx, invalidTeamRole);
+  if (extraRole && (extraRole.managed || !roleCanBeManaged(extraRole, botMember) || protectedExtraRoleIds().includes(extraRole.id))) {
+    return replyError(interaction, ctx, 'Die Zusatzrolle ist nicht verwaltbar oder ist bereits ein geschützter Teamrang.');
+  }
+  if (!target.manageable) return replyError(interaction, ctx, 'Die Person kann wegen der Discord-Rollenhierarchie nicht verwaltet werden.');
+
+  const existingTeamRoles = teamHierarchyRoleIds().filter((id) => target.roles.cache.has(id));
+  if (existingTeamRoles.length) return replyError(interaction, ctx, 'Die Person besitzt bereits eine Teamrolle. Verwende für einen Rangwechsel /uprank oder /derank.');
+
+  const addedTeamRole = !target.roles.cache.has(teamRole.id);
+  const addedExtraRole = Boolean(extraRole && !target.roles.cache.has(extraRole.id));
+  try {
+    if (addedTeamRole) await target.roles.add(teamRole, `Teambeitritt durch ${interaction.user.tag}: ${reason}`);
+    if (addedExtraRole) await target.roles.add(extraRole, `Zusatzrolle beim Teambeitritt durch ${interaction.user.tag}`);
+  } catch (error) {
+    if (addedTeamRole && target.roles.cache.has(teamRole.id)) {
+      await target.roles.remove(teamRole, 'Rollback nach fehlgeschlagener Teambeitritts-Rollenvergabe').catch((rollbackError) =>
+        ctx.logger.error(`[TEAM] Rollback der Teamrolle für ${target.id} fehlgeschlagen: ${rollbackError.message}`));
+    }
+    return replyError(interaction, ctx, `Rollen konnten nicht vollständig vergeben werden. Es wurde ein Rollback versucht. Details: ${error.message}`);
+  }
+
+  const now = Date.now();
+  const record = {
+    teamRoleId: teamRole.id,
+    extraRoleId: extraRole?.id ?? null,
+    reason,
+    joinedBy: interaction.user.id,
+    joinedAt: now,
+    probationUntil: now + 3 * 24 * 60 * 60 * 1000,
+  };
+  await ctx.db.set('teamMemberships', target.id, record);
+
+  const done = icon(ctx, 'handshakeAnimated') || icon(ctx, 'checkAnimatedGreen');
+  await interaction.reply({
+    content: `${done ? done + ' ' : ''}<@${target.id}> ist dem Team beigetreten.\n**Teamrolle:** <@&${teamRole.id}>\n**Zusatzrolle:** ${extraRole ? `<@&${extraRole.id}>` : 'Keine'}\n**Grund:** ${reason}\n**Ausgeführt von:** <@${interaction.user.id}>\n**Datum:** <t:${Math.floor(now / 1000)}:F>\n**Probezeit:** 3 Tage (bis <t:${Math.floor(record.probationUntil / 1000)}:F>)`,
+    allowedMentions: { parse: [], users: [target.id, interaction.user.id], roles: [] },
+  });
+  await sendTeamActionLog(ctx, 'Teambeitritt', `<@${target.id}> ist dem Team beigetreten.\nTeamrolle: <@&${teamRole.id}>\nZusatzrolle: ${extraRole ? `<@&${extraRole.id}>` : 'Keine'}\nGrund: ${reason}\nAusgeführt von: <@${interaction.user.id}>\nDatum: <t:${Math.floor(now / 1000)}:F>\nProbezeit: 3 Tage (bis <t:${Math.floor(record.probationUntil / 1000)}:F>)`);
+}
+
+async function handleTeamKick(interaction, ctx, target, reason) {
+  const teamRole = interaction.options.getRole('rolle', true);
+  const extraRole = interaction.options.getRole('zusatzrolle');
+  const botMember = interaction.guild.members.me
+    ?? await interaction.guild.members.fetch(ctx.client.user.id).catch(() => null);
+  const invalidTeamRole = await validateTeamRole(interaction, teamRole, botMember);
+  if (invalidTeamRole) return replyError(interaction, ctx, invalidTeamRole);
+  if (extraRole && (extraRole.managed || !roleCanBeManaged(extraRole, botMember) || teamHierarchyRoleIds().includes(extraRole.id))) {
+    return replyError(interaction, ctx, 'Die Zusatzrolle ist nicht verwaltbar oder ist bereits ein geschützter Teamrang.');
+  }
+  if (!target.manageable) return replyError(interaction, ctx, 'Die Person kann wegen der Discord-Rollenhierarchie nicht verwaltet werden.');
+  if (!target.roles.cache.has(teamRole.id)) return replyError(interaction, ctx, 'Die Person besitzt die ausgewählte Teamrolle nicht.');
+
+  const removeIds = [teamRole.id, ...(extraRole && target.roles.cache.has(extraRole.id) ? [extraRole.id] : [])];
+  try {
+    await target.roles.remove(removeIds, `Team-Austritt durch ${interaction.user.tag}: ${reason}`);
+  } catch (error) {
+    return replyError(interaction, ctx, `Die Teamrollen konnten nicht vollständig entfernt werden. Details: ${error.message}`);
+  }
+
+  const existing = ctx.db.get('teamMemberships', target.id);
+  if (!existing || existing.teamRoleId === teamRole.id) await ctx.db.delete('teamMemberships', target.id);
+
+  const done = icon(ctx, 'redDotAnimated') || icon(ctx, 'xAnimatedRed');
+  await interaction.reply({
+    content: `${done ? done + ' ' : ''}<@${target.id}> wurde aus dem Team entfernt.\n**Entfernte Teamrolle:** <@&${teamRole.id}>\n**Entfernte Zusatzrolle:** ${extraRole ? `<@&${extraRole.id}>` : 'Keine'}\n**Grund:** ${reason}\n**Ausgeführt von:** <@${interaction.user.id}>\n**Datum:** <t:${Math.floor(Date.now() / 1000)}:F>`,
+    allowedMentions: { parse: [], users: [target.id, interaction.user.id], roles: [] },
+  });
+  await sendTeamActionLog(ctx, 'Teammitglied entfernt', `<@${target.id}> wurde aus dem Team entfernt.\nEntfernte Teamrolle: <@&${teamRole.id}>\nEntfernte Zusatzrolle: ${extraRole ? `<@&${extraRole.id}>` : 'Keine'}\nGrund: ${reason}\nAusgeführt von: <@${interaction.user.id}>\nDatum: <t:${Math.floor(Date.now() / 1000)}:F>`);
+}
+
+async function handleRankChange(interaction, ctx, target, reason, direction) {
+  const oldRole = interaction.options.getRole('alte_rolle', true);
+  const newRole = interaction.options.getRole('neue_rolle', true);
+  const hierarchy = teamHierarchyRoleIds();
+  const oldIndex = hierarchy.indexOf(oldRole.id);
+  const newIndex = hierarchy.indexOf(newRole.id);
+
+  if (oldIndex < 0 || newIndex < 0) return replyError(interaction, ctx, 'Alte und neue Rolle müssen in der konfigurierten Team-Rangfolge hinterlegt sein.');
+  if (oldRole.id === newRole.id) return replyError(interaction, ctx, 'Alte und neue Teamrolle dürfen nicht identisch sein.');
+  if (direction === 'up' && newIndex >= oldIndex) return replyError(interaction, ctx, 'Bei /uprank muss die neue Rolle in der Rangfolge über der alten Rolle stehen.');
+  if (direction === 'down' && newIndex <= oldIndex) return replyError(interaction, ctx, 'Bei /derank muss die neue Rolle in der Rangfolge unter der alten Rolle stehen.');
+  if (!target.roles.cache.has(oldRole.id)) return replyError(interaction, ctx, 'Die Person besitzt die angegebene alte Rolle nicht.');
+  if (target.roles.cache.has(newRole.id)) return replyError(interaction, ctx, 'Die Person besitzt die neue Rolle bereits.');
+  const currentTeamRoles = hierarchy.filter((id) => target.roles.cache.has(id));
+  if (currentTeamRoles.length !== 1 || currentTeamRoles[0] !== oldRole.id) {
+    return replyError(interaction, ctx, 'Die Person muss genau die ausgewählte alte Teamrolle besitzen. Andere Teamrollen müssen zuerst bereinigt werden.');
+  }
+
+  const botMember = interaction.guild.members.me
+    ?? await interaction.guild.members.fetch(ctx.client.user.id).catch(() => null);
+  if (!target.manageable || !roleCanBeManaged(oldRole, botMember) || !roleCanBeManaged(newRole, botMember)) {
+    return replyError(interaction, ctx, 'Die Person oder eine der Rollen kann wegen der Discord-Rollenhierarchie nicht verwaltet werden.');
+  }
+
+  try {
+    await target.roles.add(newRole, `Team-Rangänderung durch ${interaction.user.tag}: ${reason}`);
+    try {
+      await target.roles.remove(oldRole, `Alte Teamrolle nach Rangänderung durch ${interaction.user.tag}`);
+    } catch (error) {
+      await target.roles.remove(newRole, 'Rollback nach fehlgeschlagener Entfernung der alten Teamrolle').catch((rollbackError) =>
+        ctx.logger.error(`[TEAM] Rollen-Rollback für ${target.id} fehlgeschlagen: ${rollbackError.message}`));
+      throw error;
+    }
+  } catch (error) {
+    return replyError(interaction, ctx, `Rangänderung fehlgeschlagen. Die alte Rolle blieb nach Möglichkeit erhalten. Details: ${error.message}`);
+  }
+
+  const action = direction === 'up' ? 'befördert' : 'herabgestuft';
+  await interaction.reply({
+    content: `${icon(ctx, 'checkAnimatedGreen')} <@${target.id}> wurde ${action}.\n**Alte Rolle:** <@&${oldRole.id}>\n**Neue Rolle:** <@&${newRole.id}>\n**Grund:** ${reason}\n**Ausgeführt von:** <@${interaction.user.id}>\n**Datum:** <t:${Math.floor(Date.now() / 1000)}:F>`,
+    allowedMentions: { parse: [], users: [target.id, interaction.user.id], roles: [] },
+  });
+  await sendTeamActionLog(ctx, direction === 'up' ? 'Teammitglied befördert' : 'Teammitglied herabgestuft',
+    `<@${target.id}> wurde ${action}.\nAlte Rolle: <@&${oldRole.id}>\nNeue Rolle: <@&${newRole.id}>\nGrund: ${reason}\nAusgeführt von: <@${interaction.user.id}>\nDatum: <t:${Math.floor(Date.now() / 1000)}:F>`);
+}
+
+async function handleTeamWarn(interaction, ctx, target, reason) {
+  const level = Number(interaction.options.getString('stufe', true));
+  const warningRoleIds = [env('TEAM_WARN_1_ROLE_ID'), env('TEAM_WARN_2_ROLE_ID'), env('TEAM_WARN_3_ROLE_ID')];
+  const selectedRoleId = warningRoleIds[level - 1];
+  if (!selectedRoleId || !/^\d{15,22}$/.test(selectedRoleId)) {
+    return replyError(interaction, ctx, `Die Rollen-ID für Warnstufe ${level} fehlt oder ist ungültig. Bitte TEAM_WARN_${level}_ROLE_ID prüfen.`);
+  }
+
+  const botMember = interaction.guild.members.me
+    ?? await interaction.guild.members.fetch(ctx.client.user.id).catch(() => null);
+  const selectedRole = await interaction.guild.roles.fetch(selectedRoleId).catch(() => null);
+  if (!target.manageable || !roleCanBeManaged(selectedRole, botMember)) {
+    return replyError(interaction, ctx, 'Die Person oder Warnrolle kann wegen der Discord-Rollenhierarchie nicht verwaltet werden.');
+  }
+
+  const oldWarningRoles = warningRoleIds.filter((id) => id && id !== selectedRoleId && target.roles.cache.has(id));
+  const addedSelectedRole = !target.roles.cache.has(selectedRoleId);
+  try {
+    if (addedSelectedRole) {
+      await target.roles.add(selectedRole, `Teamverwarnung ${level} durch ${interaction.user.tag}: ${reason}`);
+    }
+    if (oldWarningRoles.length) {
+      await target.roles.remove(oldWarningRoles, 'Vorherige Warnstufe durch neue Teamverwarnung ersetzen');
+    }
+  } catch (error) {
+    if (addedSelectedRole && target.roles.cache.has(selectedRoleId)) {
+      await target.roles.remove(selectedRoleId, 'Rollback nach fehlgeschlagener Teamverwarnung').catch((rollbackError) =>
+        ctx.logger.error(`[TEAM-WARN] Rollback für ${target.id} fehlgeschlagen: ${rollbackError.message}`));
+    }
+    return replyError(interaction, ctx, `Warnrolle konnte nicht gesetzt werden. Details: ${error.message}`);
+  }
+
+  const previous = ctx.db.get('teamWarnings', target.id);
+  if (Array.isArray(previous) && previous.length) await ctx.db.set('teamWarningHistory', target.id, previous);
+  const now = Date.now();
+  const warning = {
+    level,
+    roleId: selectedRoleId,
+    reason,
+    by: interaction.user.id,
+    guildId: interaction.guild.id,
+    createdAt: now,
+    expiresAt: now + WARNING_DURATION_MS,
+  };
+  await ctx.db.set('teamWarnings', target.id, warning);
+
+  await interaction.reply({
+    content: `${icon(ctx, 'warningAnimated')} <@${target.id}> hat eine Teamverwarnung erhalten.\n**Warnstufe:** ${level}/3\n**Grund:** ${reason}\n**Ausgeführt von:** <@${interaction.user.id}>\n**Datum:** <t:${Math.floor(now / 1000)}:F>\n**Automatische Entfernung:** <t:${Math.floor(warning.expiresAt / 1000)}:F> (<t:${Math.floor(warning.expiresAt / 1000)}:R>)`,
+    allowedMentions: { parse: [], users: [target.id, interaction.user.id], roles: [] },
+  });
+  await sendTeamActionLog(ctx, `Teamverwarnung ${level}/3`,
+    `<@${target.id}> erhielt eine Teamverwarnung.\nWarnrolle: <@&${selectedRoleId}>\nGrund: ${reason}\nAusgeführt von: <@${interaction.user.id}>\nDatum: <t:${Math.floor(now / 1000)}:F>\nAutomatische Entfernung: <t:${Math.floor(warning.expiresAt / 1000)}:F>`);
+}
 
 export default {
   name: 'teamverwaltung',
-  commands: [
-    userOption(new SlashCommandBuilder().setName('uprank').setDescription('Befördert ein Teammitglied')).toJSON(),
-    userOption(new SlashCommandBuilder().setName('downrank').setDescription('Stuft ein Teammitglied herunter')).toJSON(),
-    new SlashCommandBuilder().setName('teamupdate').setDescription('Dokumentiert eine Teammaßnahme')
-      .addUserOption((o) => o.setName('mitglied').setDescription('Teammitglied').setRequired(true))
-      .addStringOption((o) => o.setName('aktion').setDescription('Maßnahme').setRequired(true).addChoices({ name: 'Verwarnung', value: 'warn' }, { name: 'Kick', value: 'kick' }, { name: 'Rolle vergeben', value: 'role-add' }, { name: 'Rolle entfernen', value: 'role-remove' }))
-      .addStringOption((o) => o.setName('grund').setDescription('Begründung').setRequired(true).setMaxLength(800))
-      .addRoleOption((o) => o.setName('rolle').setDescription('Bei Rollenaktion erforderliche Rolle').setRequired(false)).toJSON(),
-  ],
-  async execute(i, ctx) {
-    if (i.commandName === 'teamupdate') {
-      const permittedRoleId = env('SERVER_TEAM_ROLE_ID');
-      if (!permittedRoleId || !i.member?.roles?.cache?.has(permittedRoleId)) {
-        await i.reply({
-          content: permittedRoleId
-            ? 'Team-Updates dürfen ausschließlich mit der Rolle **Server Team** vergeben werden.'
-            : 'Die Rollen-ID für **Server Team** fehlt in der .env. Bitte SERVER_TEAM_ROLE_ID eintragen.',
-          ephemeral: true,
-        });
-        return;
-      }
-    } else if (!await requireStaff(i)) {
-      return;
-    }
+  commands,
+  async setup(ctx) {
+    await expireWarnings(ctx);
+    if (ctx.teamWarningTimer) clearInterval(ctx.teamWarningTimer);
+    ctx.teamWarningTimer = setInterval(() => {
+      void expireWarnings(ctx).catch((error) => ctx.logger.error('[TEAM-WARN] Prüfung fehlgeschlagen: ' + error.message));
+    }, 60 * 1000);
+    ctx.teamWarningTimer.unref?.();
+  },
+  async execute(interaction, ctx) {
+    if (!await requireTeamManagement(interaction)) return;
+    if (!interaction.inGuild()) return replyError(interaction, ctx, 'Dieser Befehl funktioniert nur auf dem Rheinland Netzwerk Server.');
 
-    const target = i.options.getMember('mitglied');
-    if (!target) { await i.reply({ content: 'Mitglied wurde nicht gefunden.', ephemeral: true }); return; }
+    const target = await getTarget(interaction);
+    if (!target) return replyError(interaction, ctx, 'Die ausgewählte Person ist nicht mehr auf dem Server.');
+    if (target.id === interaction.user.id) return replyError(interaction, ctx, 'Du kannst diese Teamaktion nicht gegen dich selbst ausführen.');
 
-    const hierarchy = teamHierarchyRoleIds();
-    if (i.commandName !== 'teamupdate' && !canManageTeamMember(i.member, target, hierarchy)) {
-      await i.reply({ content: 'Du kannst keine Teammitglieder mit gleichem oder höherem Rang verwalten. Deine Position muss über der des Zielmitglieds liegen.', ephemeral: true });
-      return;
-    }
+    const reason = interaction.options.getString('grund', true).trim();
+    if (!reason) return replyError(interaction, ctx, 'Bitte gib einen gültigen Grund an.');
 
-    if (i.commandName === 'uprank' || i.commandName === 'downrank') {
-      if (hierarchy.length < 2) {
-        await i.reply({ content: 'Trage mindestens zwei der 20 TEAM_ROLE_*_ID-Rollen in der .env ein.', ephemeral: true });
-        return;
-      }
-      const currentIndex = hierarchy.findIndex((id) => target.roles.cache.has(id));
-      const effectiveCurrentIndex = currentIndex < 0 ? hierarchy.length : currentIndex;
-      const nextIndex = i.commandName === 'uprank' ? effectiveCurrentIndex - 1 : effectiveCurrentIndex + 1;
-      const actorIndex = hierarchy.findIndex((id) => i.member.roles?.cache?.has(id));
-      const actorCanBypassRankLimit = hasAdministratorPermission(i.member);
-
-      if (nextIndex < 0 || nextIndex >= hierarchy.length) {
-        await i.reply({ content: 'Für dieses Mitglied ist keine weitere Beförderung oder Herabstufung möglich.', ephemeral: true });
-        return;
-      }
-      if (!actorCanBypassRankLimit && actorIndex >= 0 && nextIndex <= actorIndex) {
-        await i.reply({ content: 'Du darfst niemanden auf deinen eigenen Rang oder einen höheren Rang befördern.', ephemeral: true });
-        return;
-      }
-
-      const currentRankIds = hierarchy.filter((id) => target.roles.cache.has(id));
-      try {
-        if (currentRankIds.length) await target.roles.remove(currentRankIds, `Team-Rangänderung durch ${i.user.tag}`);
-        await target.roles.add(hierarchy[nextIndex], `Team-Rangänderung durch ${i.user.tag}`);
-      } catch (error) {
-        await i.reply({ content: `Die Rangänderung ist fehlgeschlagen. Prüfe die Bot-Rollenposition und die Berechtigung „Rollen verwalten“. Details: ${error.message}`, ephemeral: true });
-        return;
-      }
-
-      const role = await i.guild.roles.fetch(hierarchy[nextIndex]).catch(() => null);
-      const actionLabel = i.commandName === 'uprank' ? 'befördert' : 'herabgestuft';
-      await i.reply({ content: `${target} wurde auf **${role?.name ?? 'neue Position'}** ${actionLabel}.`, ephemeral: true });
-      await sendLog(ctx, 'TEAM_LOG_CHANNEL_ID', 'Team-Rang geändert', `Mitglied: ${target}\nVorheriger Rang: ${currentIndex < 0 ? 'Keiner' : `<@&${hierarchy[currentIndex]}>`}\nNeuer Rang: <@&${hierarchy[nextIndex]}>\nDurchgeführt von: ${i.user}`);
-      return;
-    }
-
-    const action = i.options.getString('aktion');
-    const reason = i.options.getString('grund');
-    const role = i.options.getRole('rolle');
-    let result = 'Maßnahme dokumentiert.';
-
-    if (action === 'warn') {
-      const warnings = ctx.db.get('teamWarnings', target.id, []);
-      warnings.push({ reason, by: i.user.id, at: Date.now() });
-      await ctx.db.set('teamWarnings', target.id, warnings);
-
-      const warningRoleIds = [env('TEAM_WARN_1_ROLE_ID'), env('TEAM_WARN_2_ROLE_ID'), env('TEAM_WARN_3_ROLE_ID')];
-      const warningLevel = Math.min(warnings.length, 3);
-      const nextWarningRoleId = warningRoleIds[warningLevel - 1];
-      try {
-        const existingWarningRoles = warningRoleIds.filter((id) => id && target.roles.cache.has(id));
-        if (existingWarningRoles.length) await target.roles.remove(existingWarningRoles, 'Team-Warnstufe aktualisieren');
-        if (nextWarningRoleId) await target.roles.add(nextWarningRoleId, `Team-Verwarnung ${warningLevel}/3`);
-      } catch (error) {
-        ctx.logger.warn(`[TEAM] Warnrolle konnte für ${target.id} nicht aktualisiert werden: ${error.message}`);
-      }
-      result = `Verwarnung gespeichert. Gesamt: ${warnings.length} · Warnstufe ${warningLevel}/3${warnings.length >= 3 ? ' (maximale Warnstufe erreicht)' : ''}`;
-    } else if (action === 'kick') {
-      if (!target.kickable) {
-        await i.reply({ content: 'Dieses Mitglied kann aufgrund der Discord-Rollenhierarchie nicht vom Bot entfernt werden.', ephemeral: true });
-        return;
-      }
-      await target.kick(`Teammaßnahme durch ${i.user.tag}: ${reason}`);
-      result = 'Teammitglied wurde vom Server entfernt.';
-    } else if (action === 'role-add' || action === 'role-remove') {
-      if (!role) { await i.reply({ content: 'Für diese Aktion musst du eine Rolle auswählen.', ephemeral: true }); return; }
-      const protectedRoleIds = [
-        ...hierarchy,
-        env('SERVER_TEAM_ROLE_ID'),
-        env('HIGH_TEAM_ROLE_ID'),
-        env('ON_DUTY_ROLE_ID'),
-        env('TEAM_WARN_1_ROLE_ID'),
-        env('TEAM_WARN_2_ROLE_ID'),
-        env('TEAM_WARN_3_ROLE_ID'),
-      ].filter(Boolean);
-      if (protectedRoleIds.includes(role.id)) {
-        await i.reply({ content: 'Teamränge und geschützte Systemrollen dürfen nicht über /teamupdate vergeben oder entfernt werden.', ephemeral: true });
-        return;
-      }
-      if (!role.editable || !target.manageable) {
-        await i.reply({ content: 'Diese Rolle oder dieses Mitglied kann aufgrund der Discord-Rollenhierarchie nicht verwaltet werden.', ephemeral: true });
-        return;
-      }
-      if (action === 'role-add') await target.roles.add(role, reason); else await target.roles.remove(role, reason);
-      result = `${action === 'role-add' ? 'Rolle vergeben' : 'Rolle entfernt'}: ${role.name}`;
-    }
-
-    await i.reply({ content: result, ephemeral: true });
-    await sendLog(ctx, 'TEAM_LOG_CHANNEL_ID', 'Team-Update', `Mitglied: ${target}\nAktion: ${action}\nGrund: ${reason}\nDurchgeführt von: ${i.user}`);
+    if (interaction.commandName === 'teamjoin') return handleTeamJoin(interaction, ctx, target, reason);
+    if (interaction.commandName === 'teamkick') return handleTeamKick(interaction, ctx, target, reason);
+    if (interaction.commandName === 'uprank') return handleRankChange(interaction, ctx, target, reason, 'up');
+    if (interaction.commandName === 'derank') return handleRankChange(interaction, ctx, target, reason, 'down');
+    if (interaction.commandName === 'teamwarn') return handleTeamWarn(interaction, ctx, target, reason);
+    return undefined;
   },
 };

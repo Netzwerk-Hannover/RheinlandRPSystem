@@ -2,6 +2,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ModalBuilder
 import { env, list, bool, teamRankRoleIdsForGroup } from '../core/config.js';
 import { attachAsset, brandedEmbed, sendLog, sendPanel } from '../core/brand.js';
 import { isStaff } from '../core/permissions.js';
+import { applicationEmojiText } from '../core/emojis.js';
 
 const types = {
   support: { label: 'Support', category: 'TICKET_CATEGORY_SUPPORT_ID', staff: 'TICKET_SUPPORT_ROLE_IDS' },
@@ -269,7 +270,7 @@ export default {
       const entry = ctx.db.get('tickets', ownerId);
       const rating = { stars: Number(starsRaw), comment, userId: ownerId, handlerId: entry?.handlerId ?? null, createdAt: Date.now() };
       await ctx.db.set('ticketFeedback', `${ownerId}-${Date.now()}`, rating);
-      await sendLog(ctx, 'FEEDBACK_LOG_CHANNEL_ID', 'Ticket-Bewertung eingegangen', `Bewertung: ${'⭐'.repeat(rating.stars)} (${rating.stars}/5)\nMitglied: <@${ownerId}>\nBearbeiter: ${rating.handlerId ? `<@${rating.handlerId}>` : 'Nicht zugeordnet'}\nKommentar: ${comment || 'Kein Kommentar'}`);
+      await sendLog(ctx, 'FEEDBACK_LOG_CHANNEL_ID', 'Ticket-Bewertung eingegangen', `Bewertung: ${applicationEmojiText(ctx, 'trophy').repeat(rating.stars)} (${rating.stars}/5)\nMitglied: <@${ownerId}>\nBearbeiter: ${rating.handlerId ? `<@${rating.handlerId}>` : 'Nicht zugeordnet'}\nKommentar: ${comment || 'Kein Kommentar'}`);
       await i.reply({ content: 'Danke für dein Feedback!', ephemeral: true });
       return true;
     }

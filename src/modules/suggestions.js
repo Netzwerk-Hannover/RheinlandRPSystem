@@ -1,6 +1,7 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ModalBuilder, SlashCommandBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ModalBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { env } from '../core/config.js';
 import { attachAsset, brandedEmbed, sendLog, sendPanel } from '../core/brand.js';
+import { applicationEmojiOption } from '../core/emojis.js';
 
 const makeModal = () => {
   const modal = new ModalBuilder().setCustomId('suggestion:submit').setTitle('Vorschlag einreichen');
@@ -9,15 +10,25 @@ const makeModal = () => {
     new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('details').setLabel('Beschreibe deinen Vorschlag').setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1600)),
   ); return modal;
 };
-const voteRow = (id, votes = 0) => new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`suggestion:vote:${id}`).setLabel(`👍 Unterstützen (${votes})`).setStyle(ButtonStyle.Primary));
+const voteRow = (id, votes = 0, ctx) => {
+  const button = new ButtonBuilder().setCustomId(`suggestion:vote:${id}`).setLabel(`Unterstützen (${votes})`).setStyle(ButtonStyle.Primary);
+  const pollEmoji = applicationEmojiOption(ctx, 'poll');
+  if (pollEmoji) button.setEmoji(pollEmoji);
+  return new ActionRowBuilder().addComponents(button);
+};
 
 export default {
   name: 'vorschlaege',
-  commands: [new SlashCommandBuilder().setName('vorschlag-panel').setDescription('Erstellt das Vorschlags-Panel erneut').toJSON()],
+  commands: [],
   async setup(ctx) {
-    await sendPanel(ctx, 'suggestions', 'SUGGESTION_CHANNEL_ID', { embeds: [brandedEmbed('Rheinland Netzwerk • Vorschläge', 'Teile deine Ideen mit dem Team. Jeder Vorschlag wird automatisch in einem eigenen Thread gesammelt und kann unterstützt werden.')], components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('suggestion:open').setLabel('Vorschlag einreichen').setStyle(ButtonStyle.Primary).setEmoji('💡'))] });
+    const button = new ButtonBuilder().setCustomId('suggestion:open').setLabel('Vorschlag einreichen').setStyle(ButtonStyle.Primary);
+    const pollEmoji = applicationEmojiOption(ctx, 'poll');
+    if (pollEmoji) button.setEmoji(pollEmoji);
+    await sendPanel(ctx, 'suggestions', 'SUGGESTION_CHANNEL_ID', {
+      embeds: [brandedEmbed('Rheinland Netzwerk • Vorschläge', 'Teile deine Ideen mit dem Team. Jeder Vorschlag wird automatisch in einem eigenen Thread gesammelt und kann unterstützt werden.')],
+      components: [new ActionRowBuilder().addComponents(button)],
+    });
   },
-  async execute(i) { await i.reply({ content: 'Das Vorschlags-Panel wird automatisch im konfigurierten Kanal bereitgestellt.', ephemeral: true }); },
   async onInteraction(i, ctx) {
     if (i.isButton() && i.customId === 'suggestion:open') { await i.showModal(makeModal()); return true; }
     if (i.isModalSubmit() && i.customId === 'suggestion:submit') {
@@ -26,7 +37,7 @@ export default {
       const title = i.fields.getTextInputValue('title'); const details = i.fields.getTextInputValue('details'); const id = `V-${Date.now().toString(36)}`;
       const payload = { authorId: i.user.id, title, details, votes: [], createdAt: Date.now() };
       const suggestionEmbed = brandedEmbed(title, `${details}\n\nEingereicht von: <@${i.user.id}>`, { fields: [{ name: 'Status', value: 'Neu' }, { name: 'Unterstützungen', value: '0' }] });
-      const messagePayload = await attachAsset({ embeds: [suggestionEmbed], components: [voteRow(id)] }, 'Vorschläge');
+      const messagePayload = await attachAsset({ embeds: [suggestionEmbed], components: [voteRow(id, 0, ctx)] }, 'Vorschläge');
       let threadId;
       if (channel.type === ChannelType.GuildForum) {
         const thread = await channel.threads.create({ name: title.slice(0, 100), message: messagePayload, autoArchiveDuration: 10080 }); threadId = thread.id;
@@ -45,7 +56,7 @@ export default {
       if (entry.votes.includes(i.user.id)) entry.votes = entry.votes.filter((userId) => userId !== i.user.id); else entry.votes.push(i.user.id);
       await ctx.db.set('suggestions', id, entry);
       const embed = brandedEmbed(entry.title, `${entry.details}\n\nEingereicht von: <@${entry.authorId}>`, { fields: [{ name: 'Status', value: 'Neu' }, { name: 'Unterstützungen', value: String(entry.votes.length) }] });
-      await i.message.edit(await attachAsset({ embeds: [embed], components: [voteRow(id, entry.votes.length)] }, 'Vorschläge'));
+      await i.message.edit(await attachAsset({ embeds: [embed], components: [voteRow(id, entry.votes.length, ctx)] }, 'Vorschläge'));
       await i.reply({ content: 'Deine Stimme wurde aktualisiert.', ephemeral: true }); return true;
     }
     return false;

@@ -4,7 +4,7 @@ import { sendLog } from '../core/brand.js';
 export default {
   name: 'autorole',
   async onMemberAdd(member, ctx) {
-    const roleIds = [...new Set([...list('AUTOROLE_IDS'), env('RESIDENT_ROLE_ID')].filter(Boolean))];
+    const roleIds = [...new Set([...list('AUTOROLE_IDS'), env('RESIDENT_ROLE_ID'), '1572615490923401393'].filter(Boolean))];
     if (!roleIds.length) return;
 
     const results = await Promise.allSettled(roleIds.map(async (roleId) => {

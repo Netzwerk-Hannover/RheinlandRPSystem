@@ -70,25 +70,71 @@ export default {
     const sub = i.options.getSubcommand(); const name = i.options.getString('name');
     if (sub === 'erstellen') {
       const leader = i.options.getUser('leitung');
-      if (ctx.db.get('factions', name)) { await i.reply({ content: 'Diese Fraktion existiert bereits.', ephemeral: true }); return; }
+      const duplicateFaction = ctx.db.all('factions').find(([existingName]) => existingName.toLocaleLowerCase('de') === name.toLocaleLowerCase('de'));
+      if (duplicateFaction) { await i.reply({ content: 'Eine Fraktion mit diesem Namen existiert bereits.', ephemeral: true }); return; }
       const role = i.options.getRole('rolle');
       const allowedRoleIds = list('FRACTION_ROLE_IDS');
       if (role && ((allowedRoleIds.length && !allowedRoleIds.includes(role.id)) || role.managed || role.position >= i.guild.members.me.roles.highest.position)) { await i.reply({ content: 'Diese Rolle ist nicht freigegeben oder liegt über der Bot-Rolle.', ephemeral: true }); return; }
-      await ctx.db.set('factions', name, { name, leaderId: leader.id, roleId: role?.id ?? null, members: [leader.id], createdAt: Date.now() });
-      if (role) { const guildMember = await i.guild.members.fetch(leader.id).catch(() => null); await guildMember?.roles.add(role).catch(() => null); }
-      await i.reply({ content: `Fraktion **${name}** wurde erstellt. Leitung: ${leader}${role ? `\nRolle: ${role.name}` : ''}.`, ephemeral: true });
+      const leaderMember = await i.guild.members.fetch(leader.id).catch(() => null);
+      if (!leaderMember) { await i.reply({ content: 'Die ausgewählte Fraktionsleitung ist nicht mehr auf dem Server.', ephemeral: true }); return; }
+      if (!leaderMember.manageable) { await i.reply({ content: 'Die Fraktionsleitung kann wegen der Discord-Rollenhierarchie nicht verwaltet werden.', ephemeral: true }); return; }
+      const addedLeaderRole = Boolean(role && !leaderMember.roles.cache.has(role.id));
+      try {
+        if (addedLeaderRole) await leaderMember.roles.add(role, 'Rheinland Netzwerk: Fraktionsleitung zugewiesen');
+        await ctx.db.set('factions', name, { name, leaderId: leader.id, roleId: role?.id ?? null, members: [leader.id], createdAt: Date.now() });
+      } catch (error) {
+        if (addedLeaderRole && leaderMember.roles.cache.has(role.id)) await leaderMember.roles.remove(role, 'Rollback nach fehlgeschlagener Fraktionserstellung').catch(() => null);
+        await i.reply({ content: 'Die Fraktion konnte nicht sicher erstellt werden. Details: ' + error.message, ephemeral: true });
+        return;
+      }
+      await i.reply({ content: 'Fraktion **' + name + '** wurde erstellt. Leitung: ' + leader + (role ? '\\nRolle: ' + role.name : '') + '.', ephemeral: true });
     } else if (sub === 'loeschen') {
       const existing = ctx.db.get('factions', name);
-      if (existing?.roleId) for (const id of existing.members ?? []) { const member = await i.guild.members.fetch(id).catch(() => null); await member?.roles.remove(existing.roleId).catch(() => null); }
-      await ctx.db.delete('factions', name); await i.reply({ content: `Fraktion **${name}** wurde gelöscht.`, ephemeral: true });
+      if (!existing) { await i.reply({ content: 'Fraktion nicht gefunden.', ephemeral: true }); return; }
+      if (existing.roleId) {
+        const factionRole = await i.guild.roles.fetch(existing.roleId).catch(() => null);
+        if (factionRole && !factionRole.editable) { await i.reply({ content: 'Die Fraktionsrolle kann wegen der Discord-Rollenhierarchie nicht entfernt werden.', ephemeral: true }); return; }
+        try {
+          for (const id of existing.members ?? []) {
+            const member = await i.guild.members.fetch(id).catch(() => null);
+            if (member?.roles.cache.has(existing.roleId)) {
+              if (!member.manageable) throw new Error('Mitglied ' + id + ' kann nicht verwaltet werden.');
+              await member.roles.remove(existing.roleId, 'Rheinland Netzwerk: Fraktion gelöscht');
+            }
+          }
+        } catch (error) {
+          await i.reply({ content: 'Die Fraktion bleibt gespeichert, weil nicht alle Rollen sicher entfernt werden konnten. Korrigiere die Berechtigungen und versuche es erneut. Details: ' + error.message, ephemeral: true });
+          return;
+        }
+      }
+      await ctx.db.delete('factions', name);
+      await i.reply({ content: 'Fraktion **' + name + '** wurde gelöscht.', ephemeral: true });
     } else {
       const entry = ctx.db.get('factions', name);
       if (!entry) { await i.reply({ content: 'Fraktion nicht gefunden.', ephemeral: true }); return; }
       const member = i.options.getUser('mitglied');
       const guildMember = await i.guild.members.fetch(member.id).catch(() => null);
-      if (sub === 'hinzufuegen') { entry.members = [...new Set([...(entry.members ?? []), member.id])]; if (entry.roleId) await guildMember?.roles.add(entry.roleId).catch(() => null); }
-      else { entry.members = (entry.members ?? []).filter((id) => id !== member.id); if (entry.roleId) await guildMember?.roles.remove(entry.roleId).catch(() => null); if (entry.leaderId === member.id) entry.leaderId = entry.members[0] ?? null; }
-      await ctx.db.set('factions', name, entry); await i.reply({ content: `${member} wurde ${sub === 'hinzufuegen' ? 'zu' : 'aus'} **${name}** ${sub === 'hinzufuegen' ? 'hinzugefügt' : 'entfernt'}.`, ephemeral: true });
+      if (!guildMember) { await i.reply({ content: 'Das ausgewählte Mitglied ist nicht mehr auf dem Server.', ephemeral: true }); return; }
+      if (!guildMember.manageable) { await i.reply({ content: 'Das Mitglied kann wegen der Discord-Rollenhierarchie nicht verwaltet werden.', ephemeral: true }); return; }
+      const isAdding = sub === 'hinzufuegen';
+      if (entry.roleId) {
+        const factionRole = await i.guild.roles.fetch(entry.roleId).catch(() => null);
+        if (!factionRole || !factionRole.editable) { await i.reply({ content: 'Die konfigurierte Fraktionsrolle existiert nicht mehr oder kann nicht verwaltet werden.', ephemeral: true }); return; }
+        try {
+          if (isAdding && !guildMember.roles.cache.has(entry.roleId)) await guildMember.roles.add(factionRole, 'Rheinland Netzwerk: Fraktionsbeitritt');
+          if (!isAdding && guildMember.roles.cache.has(entry.roleId)) await guildMember.roles.remove(factionRole, 'Rheinland Netzwerk: Fraktionsaustritt');
+        } catch (error) {
+          await i.reply({ content: 'Die Discord-Rolle konnte nicht geändert werden. Die Fraktionsliste wurde nicht aktualisiert. Details: ' + error.message, ephemeral: true });
+          return;
+        }
+      }
+      if (isAdding) entry.members = [...new Set([...(entry.members ?? []), member.id])];
+      else {
+        entry.members = (entry.members ?? []).filter((id) => id !== member.id);
+        if (entry.leaderId === member.id) entry.leaderId = entry.members[0] ?? null;
+      }
+      await ctx.db.set('factions', name, entry);
+      await i.reply({ content: member + ' wurde ' + (isAdding ? 'zu' : 'aus') + ' **' + name + '** ' + (isAdding ? 'hinzugefügt' : 'entfernt') + '.', ephemeral: true });
     }
     await refreshFactionPanel(ctx);
     await sendLog(ctx, 'TEAM_LOG_CHANNEL_ID', 'Fraktionsverwaltung', `Aktion: ${sub}\nFraktion: ${name}\nVon: ${i.user}`);

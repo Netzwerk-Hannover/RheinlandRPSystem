@@ -1,14 +1,20 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ModalBuilder, SlashCommandBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ModalBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { env } from '../core/config.js';
 import { attachAsset, brandedEmbed, sendLog, sendPanel } from '../core/brand.js';
+import { applicationEmojiOption } from '../core/emojis.js';
 
 export default {
   name: 'bugreports',
-  commands: [new SlashCommandBuilder().setName('bug-panel').setDescription('Stellt das Bug-Report-Panel erneut bereit').toJSON()],
+  commands: [],
   async setup(ctx) {
-    await sendPanel(ctx, 'bugs', 'BUG_CHANNEL_ID', { embeds: [brandedEmbed('Rheinland Netzwerk • Bug melden', 'Melde Fehler mit einer möglichst genauen Beschreibung. Jeder Bericht wird automatisch als Thread angelegt und an das Team weitergeleitet.')], components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('bug:open').setLabel('Bug melden').setStyle(ButtonStyle.Primary).setEmoji('🐛'))] });
+    const button = new ButtonBuilder().setCustomId('bug:open').setLabel('Bug melden').setStyle(ButtonStyle.Primary);
+    const bugEmoji = applicationEmojiOption(ctx, 'bug');
+    if (bugEmoji) button.setEmoji(bugEmoji);
+    await sendPanel(ctx, 'bugs', 'BUG_CHANNEL_ID', {
+      embeds: [brandedEmbed('Rheinland Netzwerk • Bug melden', 'Melde Fehler mit einer möglichst genauen Beschreibung. Jeder Bericht wird automatisch als Thread angelegt und an das Team weitergeleitet.')],
+      components: [new ActionRowBuilder().addComponents(button)],
+    });
   },
-  async execute(i) { await i.reply({ content: 'Das Bug-Panel wird automatisch im konfigurierten Kanal bereitgestellt.', ephemeral: true }); },
   async onInteraction(i, ctx) {
     if (i.isButton() && i.customId === 'bug:open') {
       const modal = new ModalBuilder().setCustomId('bug:submit').setTitle('Fehler melden');

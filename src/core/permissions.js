@@ -118,3 +118,21 @@ export async function requireFactionManagement(interaction) {
 export async function requireEventManagement(interaction) {
   return requirePermission(interaction, isEventManager, 'Dafür werden Event-Management- oder Managementrechte benötigt.');
 }
+
+
+/** Exklusive Berechtigung für die neuen Teamverwaltungs-Befehle. */
+export function isTeamManagement(member) {
+  const requiredRoleId = env('TEAM_MANAGEMENT_COMMAND_ROLE_ID', '1572615490902294616');
+  return Boolean(requiredRoleId && member?.roles?.cache?.has(requiredRoleId));
+}
+
+export async function requireTeamManagement(interaction) {
+  if (isTeamManagement(interaction.member)) return true;
+  const requiredRoleId = env('TEAM_MANAGEMENT_COMMAND_ROLE_ID', '1572615490902294616');
+  await interaction.reply({
+    content: 'Dafür benötigst du die Teamverwaltungsrolle <@&' + requiredRoleId + '>.',
+    ephemeral: true,
+    allowedMentions: { parse: [], roles: [] },
+  });
+  return false;
+}

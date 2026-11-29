@@ -20,6 +20,12 @@ export class JsonStore {
       this.data = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
         ? { ...structuredClone(DEFAULT_DATA), ...parsed }
         : structuredClone(DEFAULT_DATA);
+
+      // Das entfernte Blacklist-System darf auch keine Alt-Daten in der JSON-Datei behalten.
+      if (Object.hasOwn(this.data, 'blacklist')) {
+        delete this.data.blacklist;
+        await this.#persist();
+      }
     } catch (error) {
       if (error.code !== 'ENOENT') throw new Error(`Datenbank konnte nicht gelesen werden: ${error.message}`);
       await this.#persist();

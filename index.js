@@ -9,6 +9,7 @@ import { JsonStore } from './src/core/store.js';
 import { logger } from './src/core/logger.js';
 import { sendLog, toComponentsV2Payload } from './src/core/brand.js';
 import { loadModules } from './src/core/module-loader.js';
+import { loadApplicationEmojis } from './src/core/emojis.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const MODULE_DIR = path.join(ROOT, 'src', 'modules');
@@ -165,6 +166,8 @@ client.once(Events.ClientReady, async (readyClient) => {
   logger.info(`[START] ${readyClient.user.tag} online | Node ${process.version}`);
   const statusTypes = { PLAYING: ActivityType.Playing, STREAMING: ActivityType.Streaming, LISTENING: ActivityType.Listening, WATCHING: ActivityType.Watching, COMPETING: ActivityType.Competing };
   readyClient.user.setPresence({ activities: [{ name: env('BOT_STATUS', 'Rheinland Netzwerk | /help'), type: statusTypes[env('BOT_ACTIVITY_TYPE', 'WATCHING').toUpperCase()] ?? ActivityType.Watching }], status: 'online' });
+  try { ctx.applicationEmojis = await loadApplicationEmojis(readyClient, logger); }
+  catch (error) { ctx.applicationEmojis = new Map(); logger.error('[APP-EMOJIS] Application-Emojis konnten nicht geladen werden: ' + error.message); }
   await applyAnimatedAvatar();
   try { await registerCommands(); }
   catch (error) { logger.error(`[COMMANDS] Registrierung fehlgeschlagen: ${error.stack ?? error.message}`); }
@@ -272,7 +275,7 @@ process.on('uncaughtException', (error) => {
 async function shutdown(signal) {
   ctx.shuttingDown = true;
   logger.warn(`[SHUTDOWN] ${signal} empfangen.`);
-  for (const timer of [ctx.shiftTimer, ctx.meetingTimer, ctx.teamListTimer, ctx.backupTimer]) if (timer) clearInterval(timer);
+  for (const timer of [ctx.shiftTimer, ctx.meetingTimer, ctx.teamListTimer, ctx.backupTimer, ctx.teamWarningTimer]) if (timer) clearInterval(timer);
   client.destroy();
   process.exit(0);
 }
