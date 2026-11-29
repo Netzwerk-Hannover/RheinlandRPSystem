@@ -1,6 +1,5 @@
-import { SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import { env, teamHierarchyEntries, teamRoleIds } from '../core/config.js';
-import { attachAsset, brandedEmbed, sendPanel } from '../core/brand.js';
+import { int, env, teamHierarchyEntries } from '../core/config.js';
+import { brandedEmbed, sendPanel } from '../core/brand.js';
 
 async function buildTeamEmbed(guild) {
   const hierarchy = teamHierarchyEntries();
@@ -12,7 +11,7 @@ async function buildTeamEmbed(guild) {
   const buckets = new Map(hierarchy.map(({ roleId }) => [roleId, []]));
 
   for (const member of members.values()) {
-    // Eine Person wird ausschließlich unter ihrem höchsten Teamrang aufgeführt.
+    // Jedes Mitglied erscheint nur unter seinem höchsten Teamrang.
     const highest = hierarchy.find(({ roleId }) => member.roles.cache.has(roleId));
     if (highest) buckets.get(highest.roleId).push(member);
   }
@@ -39,31 +38,27 @@ async function refreshPanel(ctx) {
   const channel = await ctx.client.channels.fetch(channelId).catch(() => null);
   if (!channel?.guild || !channel.isTextBased()) return;
   const embed = await buildTeamEmbed(channel.guild);
+
+  // components: [] entfernt auch alte Buttons aus einer bereits existierenden Panel-Nachricht.
   await sendPanel(ctx, 'teamlist', 'TEAMLIST_CHANNEL_ID', {
     embeds: [embed],
-    components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('teamlist:refresh').setLabel('Teamliste aktualisieren').setStyle(ButtonStyle.Primary))],
+    components: [],
   });
 }
 
 export default {
   name: 'teamliste',
-  commands: [new SlashCommandBuilder().setName('teamliste').setDescription('Zeigt die aktuelle Rheinland-Netzwerk-Teamliste').toJSON()],
-  async setup(ctx) { await refreshPanel(ctx); },
-  async onInteraction(i, ctx) {
-    if (!i.isButton() || i.customId !== 'teamlist:refresh') return false;
-    await i.deferReply({ ephemeral: true });
-    const embed = await buildTeamEmbed(i.guild);
-    await i.editReply(await attachAsset({ embeds: [embed] }, 'Teamliste'));
+  async setup(ctx) {
     await refreshPanel(ctx);
-    return true;
-  },
-  async onMemberUpdate(oldMember, newMember, ctx) {
-    const roleIds = teamRoleIds();
-    const changed = roleIds.some((id) => oldMember.roles.cache.has(id) !== newMember.roles.cache.has(id));
-    if (changed) await refreshPanel(ctx);
-  },
-  async execute(i) {
-    await i.deferReply({ ephemeral: true });
-    await i.editReply(await attachAsset({ embeds: [await buildTeamEmbed(i.guild)] }, 'Teamliste'));
+    if (ctx.teamListTimer) clearInterval(ctx.teamListTimer);
+    const intervalMinutes = int('TEAMLIST_REFRESH_MINUTES', 10, 1, 1440);
+    ctx.teamListTimer = setInterval(async () => {
+      try {
+        await refreshPanel(ctx);
+        ctx.logger.info(`[TEAMLIST] Automatisch aktualisiert (Intervall: ${intervalMinutes} Minuten).`);
+      } catch (error) {
+        ctx.logger.error(`[TEAMLIST] Automatische Aktualisierung fehlgeschlagen: ${error.stack ?? error.message}`);
+      }
+    }, intervalMinutes * 60 * 1000);
   },
 };

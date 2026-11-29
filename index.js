@@ -68,6 +68,60 @@ async function runModules(method, ...args) {
   }
 }
 
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+/**
+ * Discord liefert vor dem Gateway-Login das verbleibende IDENTIFY-Kontingent.
+ * Bei 0 verbleibenden Starts warten wir auf reset_after, statt den Hosting-
+ * Neustartzyklus immer wieder neue Gateway-Identifies verbrauchen zu lassen.
+ */
+async function waitForGatewaySessionStart() {
+  let networkDelay = 5000;
+  while (true) {
+    let response;
+    try {
+      response = await fetch('https://discord.com/api/v10/gateway/bot', {
+        headers: { Authorization: `Bot ${token}`, 'User-Agent': 'RheinlandRPSystem/1.0' },
+      });
+    } catch (error) {
+      logger.warn(`[GATEWAY] Gateway-Vorabfrage fehlgeschlagen: ${error.message}. Neuer Versuch in ${Math.round(networkDelay / 1000)} Sekunden.`);
+      await sleep(networkDelay);
+      networkDelay = Math.min(networkDelay * 2, 300000);
+      continue;
+    }
+
+    const payload = await response.json().catch(() => ({}));
+    if (response.status === 429) {
+      const retryAfter = Number(payload.retry_after ?? response.headers.get('retry-after') ?? 60);
+      const waitMs = Math.max(1000, Math.ceil(retryAfter * 1000) + 1000);
+      logger.warn(`[GATEWAY] Discord begrenzt die Gateway-Vorabfrage (HTTP 429). Warte ${Math.ceil(waitMs / 1000)} Sekunden und frage erst danach erneut ab.`);
+      await sleep(waitMs);
+      continue;
+    }
+    if (response.status === 401) {
+      throw new Error('Discord hat den Bot-Token abgelehnt (HTTP 401). Token im Discord Developer Portal erneuern und im Bot-Hosting aktualisieren.');
+    }
+    if (!response.ok) {
+      throw new Error(`Discord-Gateway-Vorabfrage fehlgeschlagen (HTTP ${response.status}): ${JSON.stringify(payload).slice(0, 500)}`);
+    }
+
+    const limit = payload.session_start_limit;
+    if (!limit || typeof limit.remaining !== 'number') {
+      logger.warn('[GATEWAY] Discord hat kein Session-Start-Limit zurückgegeben. Fahre mit dem normalen Login fort.');
+      return;
+    }
+    if (limit.remaining <= 0) {
+      const waitMs = Math.max(60000, Number(limit.reset_after) || 60000) + 1500;
+      logger.error(`[GATEWAY] Kein IDENTIFY-Start mehr verfügbar (0/${limit.total}). Discord setzt das Kontingent in ungefähr ${Math.ceil(waitMs / 60000)} Minuten zurück. Der Bot wartet automatisch und startet keinen Login-Neustartzyklus.`);
+      await sleep(waitMs);
+      continue;
+    }
+
+    logger.info(`[GATEWAY] Session-Start-Kontingent: ${limit.remaining}/${limit.total} verfügbar; max. Parallelität: ${limit.max_concurrency ?? 'unbekannt'}.`);
+    return;
+  }
+}
+
 async function registerCommands() {
   if (!client.application?.id) throw new Error('Discord Application ID ist nach dem Ready-Event nicht verfügbar.');
   const configuredClientId = env('CLIENT_ID');
@@ -152,6 +206,18 @@ const eventBindings = [
 ];
 for (const [event, method] of eventBindings) client.on(event, (...args) => runModules(method, ...args));
 
+client.on(Events.ShardDisconnect, (closeEvent, shardId) => {
+  logger.warn(`[GATEWAY] Shard ${shardId} getrennt. Code: ${closeEvent?.code ?? 'unbekannt'} | Grund: ${closeEvent?.reason || 'nicht angegeben'}`);
+  if (closeEvent?.code === 4008) {
+    logger.warn('[GATEWAY] Discord hat den Gateway-Datenverkehr begrenzt. discord.js verwaltet die Wiederverbindung; den Hosting-Prozess nicht manuell in einer schnellen Schleife neu starten.');
+  } else if (closeEvent?.code === 4004) {
+    logger.error('[GATEWAY] Authentifizierung fehlgeschlagen. Den Bot-Token prüfen bzw. erneuern.');
+  } else if (closeEvent?.code === 4013 || closeEvent?.code === 4014) {
+    logger.error('[GATEWAY] Ungültige oder nicht freigeschaltete Intents. Im Developer Portal und in index.js abgleichen.');
+  }
+});
+client.on(Events.ShardReconnecting, (shardId) => logger.warn(`[GATEWAY] Shard ${shardId} verbindet erneut.`));
+client.on(Events.ShardResume, (shardId, replayedEvents) => logger.info(`[GATEWAY] Shard ${shardId} fortgesetzt; ${replayedEvents} Events nachgeholt.`));
 client.on(Events.Warn, (warning) => logger.warn(warning));
 client.on(Events.Error, (error) => {
   logger.error(`Discord-Client: ${error.stack ?? error.message}`);
@@ -170,7 +236,7 @@ process.on('uncaughtException', (error) => {
 async function shutdown(signal) {
   ctx.shuttingDown = true;
   logger.warn(`[SHUTDOWN] ${signal} empfangen.`);
-  for (const timer of [ctx.shiftTimer, ctx.meetingTimer]) if (timer) clearInterval(timer);
+  for (const timer of [ctx.shiftTimer, ctx.meetingTimer, ctx.teamListTimer]) if (timer) clearInterval(timer);
   client.destroy();
   process.exit(0);
 }
@@ -178,8 +244,16 @@ process.once('SIGINT', () => shutdown('SIGINT'));
 process.once('SIGTERM', () => shutdown('SIGTERM'));
 
 try {
+  await waitForGatewaySessionStart();
   await client.login(token);
 } catch (error) {
   logger.error(`Login fehlgeschlagen: ${error.stack ?? error.message}`);
-  process.exit(1);
+  const rateLimited = error?.status === 429 || error?.code === 4008 || /rate.?limit|too many requests/i.test(error?.message ?? '');
+  if (rateLimited) {
+    logger.error('[GATEWAY] Kein sofortiger Prozess-Neustart: Dadurch würden weitere Login-/IDENTIFY-Versuche ausgelöst. Prozess bleibt im Wartezustand. Prüfe das Discord-Sessionlimit und starte erst nach Freigabe erneut.');
+    // Verhindert einen automatischen Hosting-Restart-Loop nach einem Rate-Limit.
+    while (true) await sleep(60 * 60 * 1000);
+  } else {
+    process.exitCode = 1;
+  }
 }
