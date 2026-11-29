@@ -101,8 +101,16 @@ async function waitForGatewaySessionStart() {
     if (response.status === 401) {
       throw new Error('Discord hat den Bot-Token abgelehnt (HTTP 401). Token im Discord Developer Portal erneuern und im Bot-Hosting aktualisieren.');
     }
+    if (response.status >= 500) {
+      logger.warn(`[GATEWAY] Discord-Gateway antwortet mit HTTP ${response.status}. Neuer Versuch in ${Math.round(networkDelay / 1000)} Sekunden.`);
+      await sleep(networkDelay);
+      networkDelay = Math.min(networkDelay * 2, 300000);
+      continue;
+    }
     if (!response.ok) {
-      throw new Error(`Discord-Gateway-Vorabfrage fehlgeschlagen (HTTP ${response.status}): ${JSON.stringify(payload).slice(0, 500)}`);
+      const failure = new Error(`Discord-Gateway-Vorabfrage fehlgeschlagen (HTTP ${response.status}): ${JSON.stringify(payload).slice(0, 500)}`);
+      failure.status = response.status;
+      throw failure;
     }
 
     const limit = payload.session_start_limit;
@@ -250,10 +258,13 @@ try {
   logger.error(`Login fehlgeschlagen: ${error.stack ?? error.message}`);
   const rateLimited = error?.status === 429 || error?.code === 4008 || /rate.?limit|too many requests/i.test(error?.message ?? '');
   const rejectedToken = error?.status === 401 || /HTTP 401|TokenInvalid|token abgelehnt/i.test(error?.message ?? error?.name ?? '');
-  if (rateLimited || rejectedToken) {
+  const rejectedRequest = error?.status >= 400 && error?.status < 500;
+  if (rateLimited || rejectedToken || rejectedRequest) {
     logger.error(rateLimited
       ? '[GATEWAY] Kein sofortiger Prozess-Neustart: Dadurch würden weitere Login-/IDENTIFY-Versuche ausgelöst. Prozess bleibt im Wartezustand. Prüfe das Discord-Sessionlimit und starte erst nach Freigabe erneut.'
-      : '[GATEWAY] Discord hat den Token abgelehnt. Prozess bleibt ohne weitere Login-Versuche stehen. Token im Developer Portal erneuern und im Bot-Hosting aktualisieren.');
+      : rejectedToken
+        ? '[GATEWAY] Discord hat den Token abgelehnt. Prozess bleibt ohne weitere Login-Versuche stehen. Token im Developer Portal erneuern und im Bot-Hosting aktualisieren.'
+        : `[GATEWAY] Discord hat die Anfrage mit HTTP ${error.status} abgelehnt. Prozess bleibt ohne weitere Versuche stehen. Fehler prüfen, bevor der Bot neu gestartet wird.`);
     // Verhindert automatische Hosting-Restart-Loops und wiederholte ungültige Anfragen.
     while (true) await sleep(60 * 60 * 1000);
   } else {
