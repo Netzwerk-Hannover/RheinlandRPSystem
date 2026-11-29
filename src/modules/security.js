@@ -285,7 +285,7 @@ async function updateHoneypotNotice(guild, ctx) {
 
   const totalBans = Number(ctx.db.get('securityStats', 'honeypotTotalBans', 0));
   const embed = brandedEmbed(
-    '⛔ HONEYPOT-SCHUTZ – NICHT SCHREIBEN!',
+    'HONEYPOT-SCHUTZ – NICHT SCHREIBEN',
     [
       'Dieser Kanal ist ein geschützter Honeypot-Kanal von **Rheinland Netzwerk**.',
       '',

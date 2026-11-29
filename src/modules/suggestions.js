@@ -36,7 +36,7 @@ export default {
       if (!channel?.isTextBased()) { await i.reply({ content: 'Der Vorschlagskanal ist nicht erreichbar.', ephemeral: true }); return true; }
       const title = i.fields.getTextInputValue('title'); const details = i.fields.getTextInputValue('details'); const id = `V-${Date.now().toString(36)}`;
       const payload = { authorId: i.user.id, title, details, votes: [], createdAt: Date.now() };
-      const suggestionEmbed = brandedEmbed(title, `${details}\n\nEingereicht von: <@${i.user.id}>`, { fields: [{ name: 'Status', value: 'Neu' }, { name: 'Unterstützungen', value: '0' }] });
+      const suggestionEmbed = brandedEmbed(title, `${details}\n\nEingereicht von: <@${i.user.id}>`, { emojiKey: 'poll', fields: [{ name: 'Status', value: 'Neu' }, { name: 'Unterstützungen', value: '0' }] });
       const messagePayload = await attachAsset({ embeds: [suggestionEmbed], components: [voteRow(id, 0, ctx)] }, 'Vorschläge');
       let threadId;
       if (channel.type === ChannelType.GuildForum) {
@@ -55,7 +55,7 @@ export default {
       entry.votes ??= [];
       if (entry.votes.includes(i.user.id)) entry.votes = entry.votes.filter((userId) => userId !== i.user.id); else entry.votes.push(i.user.id);
       await ctx.db.set('suggestions', id, entry);
-      const embed = brandedEmbed(entry.title, `${entry.details}\n\nEingereicht von: <@${entry.authorId}>`, { fields: [{ name: 'Status', value: 'Neu' }, { name: 'Unterstützungen', value: String(entry.votes.length) }] });
+      const embed = brandedEmbed(entry.title, `${entry.details}\n\nEingereicht von: <@${entry.authorId}>`, { emojiKey: 'poll', fields: [{ name: 'Status', value: 'Neu' }, { name: 'Unterstützungen', value: String(entry.votes.length) }] });
       await i.message.edit(await attachAsset({ embeds: [embed], components: [voteRow(id, entry.votes.length, ctx)] }, 'Vorschläge'));
       await i.reply({ content: 'Deine Stimme wurde aktualisiert.', ephemeral: true }); return true;
     }

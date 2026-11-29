@@ -15,13 +15,13 @@ const reasonOption = (builder) => builder.addStringOption((o) =>
 const commands = [
   personOption(new SlashCommandBuilder().setName('teamjoin').setDescription('Nimmt eine Person in das Team auf'))
     .addRoleOption((o) => o.setName('rolle').setDescription('Neue Teamrolle').setRequired(true))
-    .addRoleOption((o) => o.setName('zusatzrolle').setDescription('Optionale zusätzliche Teamrolle').setRequired(false))
     .addStringOption((o) => o.setName('grund').setDescription('Grund für den Teambeitritt').setRequired(true).setMaxLength(800))
+    .addRoleOption((o) => o.setName('zusatzrolle').setDescription('Optionale zusätzliche Teamrolle').setRequired(false))
     .toJSON(),
   personOption(new SlashCommandBuilder().setName('teamkick').setDescription('Entfernt eine Person aus dem Team'))
     .addRoleOption((o) => o.setName('rolle').setDescription('Zu entfernende Teamrolle').setRequired(true))
-    .addRoleOption((o) => o.setName('zusatzrolle').setDescription('Optionale zusätzliche Rolle zum Entfernen').setRequired(false))
     .addStringOption((o) => o.setName('grund').setDescription('Grund für den Team-Austritt').setRequired(true).setMaxLength(800))
+    .addRoleOption((o) => o.setName('zusatzrolle').setDescription('Optionale zusätzliche Rolle zum Entfernen').setRequired(false))
     .toJSON(),
   personOption(new SlashCommandBuilder().setName('uprank').setDescription('Befördert eine Person auf eine höhere Teamrolle'))
     .addRoleOption((o) => o.setName('alte_rolle').setDescription('Bisherige Teamrolle').setRequired(true))

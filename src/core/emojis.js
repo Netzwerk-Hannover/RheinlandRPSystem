@@ -1,3 +1,7 @@
+import { env } from './config.js';
+
+let loadedApplicationEmojis = new Map();
+
 export const APPLICATION_EMOJI_DEFINITIONS = Object.freeze({
   greenDotAnimated: '1533802364895756339',
   handshakeAnimated: '1533054639753138177',
@@ -27,28 +31,60 @@ export const APPLICATION_EMOJI_DEFINITIONS = Object.freeze({
 });
 
 export async function loadApplicationEmojis(client, logger) {
-  const manager = client.application?.emojis;
-  if (!manager?.fetch) throw new Error('Application-Emoji-Manager ist nach dem Ready-Event nicht verfügbar.');
-
-  const fetched = await manager.fetch();
   const result = new Map();
   const missing = [];
+  let applicationCount = 0;
+  let guildCount = 0;
+
+  const applicationManager = client.application?.emojis;
+  let applicationEmojis = new Map();
+  if (applicationManager?.fetch) {
+    try {
+      applicationEmojis = await applicationManager.fetch();
+    } catch (error) {
+      logger.warn('[APP-EMOJIS] Application-Emojis konnten nicht geladen werden: ' + error.message);
+    }
+  }
+
+  let serverEmojis = new Map();
+  const guildId = env('GUILD_ID');
+  const guild = guildId
+    ? (client.guilds.cache.get(guildId) ?? await client.guilds.fetch(guildId).catch((error) => {
+      logger.warn('[APP-EMOJIS] Konfigurierter Discord-Server konnte für Emoji-Abgleich nicht geladen werden: ' + error.message);
+      return null;
+    }))
+    : null;
+  if (guild) {
+    try {
+      serverEmojis = await guild.emojis.fetch();
+    } catch (error) {
+      logger.warn('[APP-EMOJIS] Server-Emojis konnten nicht geladen werden: ' + error.message);
+    }
+  }
 
   for (const [key, id] of Object.entries(APPLICATION_EMOJI_DEFINITIONS)) {
-    const emoji = fetched.get(id);
-    if (!emoji) missing.push(`${key} (${id})`);
-    else result.set(key, emoji);
+    const applicationEmoji = applicationEmojis.get(id);
+    const serverEmoji = serverEmojis.get(id);
+    const emoji = applicationEmoji ?? serverEmoji;
+    if (!emoji) {
+      missing.push(`${key} (${id})`);
+      continue;
+    }
+    result.set(key, emoji);
+    if (applicationEmoji) applicationCount += 1;
+    else guildCount += 1;
   }
 
+  loadedApplicationEmojis = result;
   if (missing.length) {
-    logger.warn('[APP-EMOJIS] Nicht in der Bot-Anwendung gefunden: ' + missing.join(', '));
+    logger.warn('[EMOJIS] Nicht in Bot-Anwendung oder konfiguriertem Server gefunden: ' + missing.join(', '));
   }
-  logger.info(`[APP-EMOJIS] ${result.size}/${Object.keys(APPLICATION_EMOJI_DEFINITIONS).length} Application-Emojis geladen.`);
+  logger.info(`[EMOJIS] ${result.size}/${Object.keys(APPLICATION_EMOJI_DEFINITIONS).length} Emojis geladen (${applicationCount} Bot-Anwendung, ${guildCount} Server).`);
   return result;
 }
 
 export function applicationEmoji(ctx, key) {
-  return ctx.applicationEmojis?.get(key) ?? null;
+  return ctx?.applicationEmojis?.get(key) ?? loadedApplicationEmojis.get(key) ?? null;
 }
 
 export function applicationEmojiText(ctx, key) {

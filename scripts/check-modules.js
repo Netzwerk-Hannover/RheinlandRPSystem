@@ -11,6 +11,24 @@ const unexpectedEntries = entries.filter((entry) => !entry.isFile() || !entry.na
 const moduleNames = new Map();
 const commandNames = new Map();
 const forbiddenCommands = new Set(['faq', 'blacklist', 'teamupdate', 'downrank']);
+
+function checkRequiredOptionOrder(command) {
+  const issues = [];
+  const inspect = (options, prefix) => {
+    if (!Array.isArray(options) || !options.length) return;
+    const areParameters = options.every((option) => option.type !== 1 && option.type !== 2);
+    if (areParameters) {
+      let optionalSeen = false;
+      for (const option of options) {
+        if (option.required === true && optionalSeen) issues.push(prefix + '/' + option.name + ' ist Pflicht, steht aber hinter einer optionalen Option.');
+        if (option.required !== true) optionalSeen = true;
+      }
+    }
+    for (const option of options) if (Array.isArray(option.options)) inspect(option.options, prefix + '/' + option.name);
+  };
+  inspect(command.options, '/' + command.name);
+  return issues;
+}
 let failed = false;
 
 for (const entry of unexpectedEntries) {
@@ -47,6 +65,7 @@ for (const file of files) {
       problems.push('Slash-Command ohne gültigen Namen gefunden');
       continue;
     }
+    problems.push(...checkRequiredOptionOrder(data));
     if (forbiddenCommands.has(commandName) || commandName.endsWith('-panel')) {
       problems.push('Veralteter oder ausdrücklich entfernter Slash-Command: /' + commandName);
     }

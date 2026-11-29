@@ -62,7 +62,7 @@ export default {
       const channel = channelId ? await ctx.client.channels.fetch(channelId).catch(() => null) : null;
       if (!channel?.isTextBased()) { await i.reply({ content: 'FRACTION_NEWS_CHANNEL_ID ist nicht eingerichtet.', ephemeral: true }); return; }
       const roleId = env('FRACTION_NEWS_ROLE_ID'); const title = i.options.getString('titel'); const text = i.options.getString('text');
-      const newsEmbed = brandedEmbed(title, text);
+      const newsEmbed = brandedEmbed(title, text, { emojiKey: 'web' });
       await channel.send(await attachAsset({ content: roleId ? `<@&${roleId}>` : undefined, embeds: [newsEmbed], allowedMentions: { roles: roleId ? [roleId] : [] } }, 'Fraktionsnews'));
       await i.reply({ content: 'Fraktions-News wurden veröffentlicht.', ephemeral: true }); return;
     }

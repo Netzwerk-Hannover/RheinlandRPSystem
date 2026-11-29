@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { EmbedBuilder } from 'discord.js';
 import { env } from './config.js';
+import { applicationEmojiText } from './emojis.js';
 
 const missingAssets = new Set();
 
@@ -62,7 +63,57 @@ const COMPONENTS_V2_FLAG = 1 << 15;
 
 // Increment this revision whenever the shared message layout changes.
 // The migration module then edits already published bot-owned embeds.
-export const EMBED_LAYOUT_REVISION = 'components-v2-no-accent-1';
+export const EMBED_LAYOUT_REVISION = 'components-v2-no-accent-application-emojis-3';
+
+const EMBED_TITLE_EMOJI_RULES = [
+  { pattern: /honeypot|anti.?raid|anti.?nuke|anti.?spam|gesperrt|sperre|zugriff verweigert/i, key: 'lockRed' },
+  { pattern: /bug|fehlerbericht|fehler melden/i, key: 'bug' },
+  { pattern: /abgelehnt|fehlgeschlagen|nicht korrekt|nicht gefunden|ungültig|\berror\b/i, key: 'xAnimatedRed' },
+  { pattern: /angenommen|erfolgreich|abgeschlossen|gespeichert|erstellt|gestartet|aktiviert|freigeschaltet|korrekt|bestanden|online/i, key: 'checkAnimatedGreen' },
+  { pattern: /teamwarn|verwarn|regelwerk|regelverstoß|moderation|warnung|sicherheitswarn/i, key: 'warningAnimated' },
+  { pattern: /ticket/i, key: 'ticket' },
+  { pattern: /bewertung|feedback|trophäe|boost/i, key: 'trophy' },
+  { pattern: /support/i, key: 'supporter' },
+  { pattern: /verifizierung|verify|captcha|sicherheitsprüfung/i, key: 'unlockGreen' },
+  { pattern: /bewerbung|beantragung|bewerben/i, key: 'person' },
+  { pattern: /willkommen|begrüßung|beitritt|teamjoin|neu beigetreten/i, key: 'handshakeAnimated' },
+  { pattern: /verlassen|abschied|teamkick|gekickt|entfernt|entlassen/i, key: 'redDotAnimated' },
+  { pattern: /gelöscht|delete|papierkorb/i, key: 'trashRed' },
+  { pattern: /vorschlag|abstimmung|stimme/i, key: 'poll' },
+  { pattern: /zeitung|neuigkeiten|ankündigung|\bnews\b|server.?code|internet|leitstelle|einsatz/i, key: 'web' },
+  { pattern: /discord/i, key: 'discord' },
+  { pattern: /safe.?zone/i, key: 'lockRed' },
+  { pattern: /schicht|dienst|teamliste|teambesprech|team.?rang|teamverwaltung|rang geändert|befördert|herabgestuft/i, key: 'updateHammers' },
+  { pattern: /fraktion|server.?information|kanal|datei|backup|archiv|hilfe|befehle|einführung|selfroles|rollenwahl/i, key: 'folder' },
+  { pattern: /ic.?rechte|person|mitglied|nickname|nametag/i, key: 'person' },
+];
+
+function decorateEmbedTitle(title, explicitKey = null) {
+  const value = String(title ?? '').trim();
+  if (!value) return value;
+  if (/^<(?:a)?:[a-zA-Z0-9_]+:\d+>\s*/.test(value)) return value.slice(0, 256);
+  const key = explicitKey ?? EMBED_TITLE_EMOJI_RULES.find(({ pattern }) => pattern.test(value))?.key;
+  const marker = key ? applicationEmojiText(null, key) : '';
+  return (marker ? marker + ' ' : '') + value;
+}
+
+function decorateV2TextContent(content) {
+  if (typeof content !== 'string' || !content) return content;
+  return content.replace(/^## (.+)$/m, (_match, title) => '## ' + decorateEmbedTitle(title));
+}
+
+function decorateV2Components(components) {
+  return (components ?? []).map((component) => {
+    const data = component?.toJSON?.() ?? component;
+    if (!data || typeof data !== 'object') return data;
+    const updated = { ...data };
+    if (updated.type === 10 && typeof updated.content === 'string') {
+      updated.content = decorateV2TextContent(updated.content);
+    }
+    if (Array.isArray(updated.components)) updated.components = decorateV2Components(updated.components);
+    return updated;
+  });
+}
 
 function embedData(embed) {
   return embed?.toJSON?.() ?? embed?.data ?? embed ?? {};
@@ -92,7 +143,8 @@ function embedText(data) {
   const parts = [];
   if (data.author?.name) parts.push('-# ' + data.author.name);
   if (data.title) {
-    const title = data.url ? '[' + data.title + '](' + data.url + ')' : data.title;
+    const decoratedTitle = decorateEmbedTitle(data.title);
+    const title = data.url ? '[' + decoratedTitle + '](' + data.url + ')' : decoratedTitle;
     parts.push('## ' + title);
   }
   if (data.description) parts.push(data.description);
@@ -204,10 +256,9 @@ export function toComponentsV2MessageEdit(message) {
     // When the layout revision changes, re-edit already migrated messages too.
     // Re-apply a null accent to every container while preserving all text,
     // media references, action rows, select menus and attachments.
-    const components = (message.components ?? []).map((component) => {
-      const data = serializeComponent(component);
-      return data?.type === 17 ? { ...data, accent_color: null } : data;
-    });
+    const components = decorateV2Components(message.components).map((component) =>
+      component?.type === 17 ? { ...component, accent_color: null } : component,
+    );
     payload = {
       flags: COMPONENTS_V2_FLAG,
       components,
@@ -269,8 +320,9 @@ export async function attachAsset(payload, title, channelEnv = '') {
 }
 
 export function brandedEmbed(title, description = '', options = {}) {
+  const decoratedTitle = decorateEmbedTitle(title, options.emojiKey);
   const embed = new EmbedBuilder()
-    .setTitle(String(title).slice(0, 256))
+    .setTitle(decoratedTitle.slice(0, 256))
     .setDescription(String(description).slice(0, 4096))
     .setFooter({ text: 'Rheinland Netzwerk - V2  •   Roleplay Server mit Niveau •  Since 2025' })
     .setTimestamp();

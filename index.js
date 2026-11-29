@@ -10,6 +10,7 @@ import { logger } from './src/core/logger.js';
 import { sendLog, toComponentsV2Payload } from './src/core/brand.js';
 import { loadModules } from './src/core/module-loader.js';
 import { loadApplicationEmojis } from './src/core/emojis.js';
+import { registerSlashCommands } from './src/core/command-sync.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const MODULE_DIR = path.join(ROOT, 'src', 'modules');
@@ -131,36 +132,6 @@ async function waitForGatewaySessionStart() {
   }
 }
 
-async function registerCommands() {
-  if (!client.application?.id) throw new Error('Discord Application ID ist nach dem Ready-Event nicht verfügbar.');
-  const configuredClientId = env('CLIENT_ID');
-  if (configuredClientId && configuredClientId !== client.application.id) {
-    throw new Error('CLIENT_ID passt nicht zum Bot-Token. Bitte Anwendung und Token in der .env prüfen.');
-  }
-
-  const guildId = env('GUILD_ID');
-  if (!guildId) {
-    throw new Error('GUILD_ID fehlt. Rheinland Netzwerk registriert Slash-Commands ausschließlich als Guild-Commands; eine globale Registrierung wird bewusst verhindert.');
-  }
-
-  // Früher global registrierte Commands bleiben unabhängig von der Guild-Registrierung bestehen.
-  // Deshalb werden alle globalen Commands dieser Anwendung ausdrücklich entfernt.
-  const globalRoute = Routes.applicationCommands(client.application.id);
-  const oldGlobalCommands = await client.rest.get(globalRoute);
-  if (Array.isArray(oldGlobalCommands) && oldGlobalCommands.length) {
-    await client.rest.put(globalRoute, { body: [] });
-    logger.info('[COMMANDS] ' + oldGlobalCommands.length + ' veraltete globale Slash-Commands entfernt: ' +
-      oldGlobalCommands.map((command) => '/' + command.name).join(', '));
-  } else {
-    logger.info('[COMMANDS] Keine alten globalen Slash-Commands vorhanden.');
-  }
-
-  // PUT ersetzt die komplette Guild-Command-Liste. Entfernte Befehle bleiben dadurch nicht zurück.
-  const guildRoute = Routes.applicationGuildCommands(client.application.id, guildId);
-  await client.rest.put(guildRoute, { body: commandJson });
-  logger.info('[COMMANDS] ' + commandJson.length + ' aktuelle Slash-Commands ausschließlich für Guild ' + guildId + ' registriert.');
-}
-
 async function applyAnimatedAvatar() {
   if (!bool('BOT_AVATAR_ON_START', false)) return;
   const configuredPath = env('BOT_AVATAR_PATH', 'assets/logo.gif');
@@ -185,8 +156,6 @@ client.once(Events.ClientReady, async (readyClient) => {
   try { ctx.applicationEmojis = await loadApplicationEmojis(readyClient, logger); }
   catch (error) { ctx.applicationEmojis = new Map(); logger.error('[APP-EMOJIS] Application-Emojis konnten nicht geladen werden: ' + error.message); }
   await applyAnimatedAvatar();
-  try { await registerCommands(); }
-  catch (error) { logger.error(`[COMMANDS] Registrierung fehlgeschlagen: ${error.stack ?? error.message}`); }
   await runModules('setup');
   logger.info('[START] Alle Module wurden initialisiert.');
   await sendLog(ctx, 'LOG_CHANNEL_ID', 'Bot gestartet', `Rheinland Netzwerk ist online.\nNode.js: ${process.version}\nGeladene Module: ${modules.length}\nSlash-Commands: ${commandJson.length}`);
@@ -209,16 +178,19 @@ client.on(Events.InteractionCreate, async (interaction) => {
   patchInteractionOutput(interaction);
   try {
     if (interaction.isChatInputCommand()) {
-      const expectedApplicationId = env('COMMAND_APPLICATION_ID', '1570178253589577869');
-      const allowedChannelId = env('COMMAND_CHANNEL_ID', '1576642690752454696');
+      const expectedApplicationId = env('COMMAND_APPLICATION_ID', env('CLIENT_ID'));
+      const allowedChannelId = env('COMMAND_CHANNEL_ID');
       const configuredGuildId = env('GUILD_ID');
       if (client.application?.id !== expectedApplicationId || interaction.applicationId !== expectedApplicationId) {
         logger.warn('[COMMANDS] Interaktion mit nicht freigegebener Application-ID abgewiesen.');
         await interaction.reply({ content: 'Diese Anwendung ist auf Rheinland Netzwerk nicht freigegeben.', ephemeral: true }).catch(() => null);
         return;
       }
-      if (!interaction.guildId || interaction.guildId !== configuredGuildId || interaction.channelId !== allowedChannelId) {
-        await interaction.reply({ content: 'Befehle sind ausschließlich in <#' + allowedChannelId + '> auf diesem Server erlaubt.', ephemeral: true }).catch(() => null);
+      if (!interaction.guildId || interaction.guildId !== configuredGuildId || (allowedChannelId && interaction.channelId !== allowedChannelId)) {
+        const reason = allowedChannelId
+          ? 'Befehle sind ausschließlich in <#' + allowedChannelId + '> auf diesem Server erlaubt.'
+          : 'Befehle sind ausschließlich auf dem konfigurierten Rheinland-Netzwerk-Server erlaubt.';
+        await interaction.reply({ content: reason, ephemeral: true }).catch(() => null);
         return;
       }
       const module = commandMap.get(interaction.commandName);
@@ -299,6 +271,14 @@ process.once('SIGINT', () => shutdown('SIGINT'));
 process.once('SIGTERM', () => shutdown('SIGTERM'));
 
 try {
+  await registerSlashCommands({
+    token,
+    applicationId: env('CLIENT_ID'),
+    commandApplicationId: env('COMMAND_APPLICATION_ID', env('CLIENT_ID')),
+    guildId: env('GUILD_ID'),
+    commands: commandJson,
+    logger,
+  });
   await waitForGatewaySessionStart();
   await client.login(token);
 } catch (error) {
@@ -306,7 +286,10 @@ try {
   const rateLimited = error?.status === 429 || error?.code === 4008 || /rate.?limit|too many requests/i.test(error?.message ?? '');
   const rejectedToken = error?.status === 401 || /HTTP 401|TokenInvalid|token abgelehnt/i.test(error?.message ?? error?.name ?? '');
   const rejectedRequest = error?.status >= 400 && error?.status < 500;
-  if (rateLimited || rejectedToken || rejectedRequest) {
+  if (error?.commandSyncFailure) {
+    logger.error('[COMMANDS] Der Bot startet nicht weiter, weil Discord die aktuelle Command-Liste nicht bestätigt hat. Prüfe den API-Fehler oben und die IDs in der Hosting-.env.');
+    process.exitCode = 1;
+  } else if (rateLimited || rejectedToken || rejectedRequest) {
     logger.error(rateLimited
       ? '[GATEWAY] Kein sofortiger Prozess-Neustart: Dadurch würden weitere Login-/IDENTIFY-Versuche ausgelöst. Prozess bleibt im Wartezustand. Prüfe das Discord-Sessionlimit und starte erst nach Freigabe erneut.'
       : rejectedToken
