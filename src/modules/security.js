@@ -221,6 +221,111 @@ async function checkNuke(guild, type, target, ctx) {
   }
 }
 
+async function applyProjectExclusion(userId, sourceGuild, ctx, reason) {
+  const existing = ctx.db.get('projectExclusions', userId, null);
+  const knownGuilds = new Map([...ctx.client.guilds.cache.values()].map((guild) => [guild.id, guild]));
+  if (sourceGuild) knownGuilds.set(sourceGuild.id, sourceGuild);
+
+  const newlyBannedGuildIds = [];
+  for (const guild of knownGuilds.values()) {
+    if (existing?.bannedGuildIds?.includes(guild.id) && guild.id !== sourceGuild?.id) continue;
+    try {
+      await guild.members.ban(userId, {
+        reason,
+        deleteMessageSeconds: 86400,
+      });
+      newlyBannedGuildIds.push(guild.id);
+    } catch (error) {
+      ctx.logger.warn('[PROJEKTAUSSCHLUSS] Ban von ' + userId + ' in Server ' + guild.id + ' fehlgeschlagen: ' + error.message);
+    }
+  }
+
+  let totalBans = ctx.db.get('securityStats', 'honeypotTotalBans', 0);
+  await ctx.db.transaction((data) => {
+    data.projectExclusions ??= {};
+    data.securityStats ??= {};
+    const record = data.projectExclusions[userId] ?? {
+      userId,
+      reason,
+      sourceGuildId: sourceGuild?.id ?? null,
+      createdAt: Date.now(),
+      bannedGuildIds: [],
+      countedAsBan: false,
+    };
+    record.bannedGuildIds = [...new Set([...(record.bannedGuildIds ?? []), ...newlyBannedGuildIds])];
+    record.updatedAt = Date.now();
+    if (record.bannedGuildIds.length > 0 && !record.countedAsBan) {
+      data.securityStats.honeypotTotalBans = Number(data.securityStats.honeypotTotalBans ?? 0) + 1;
+      record.countedAsBan = true;
+    }
+    data.projectExclusions[userId] = record;
+    totalBans = Number(data.securityStats.honeypotTotalBans ?? 0);
+  });
+
+  return {
+    bannedGuildIds: ctx.db.get('projectExclusions', userId, {}).bannedGuildIds ?? [],
+    newlyBannedGuildIds,
+    totalBans,
+  };
+}
+
+async function updateHoneypotNotice(guild, ctx) {
+  if (!bool('HONEYPOT_WARNING_ENABLED', true)) return;
+  const channelId = env('HONEYPOT_CHANNEL_ID', HONEYPOT_CHANNEL_ID);
+  const channel = await guild.channels.fetch(channelId).catch((error) => {
+    ctx.logger.warn('[HONEYPOT] Hinweis-Kanal ' + channelId + ' konnte nicht geladen werden: ' + error.message);
+    return null;
+  });
+  if (!channel?.isTextBased?.() || !channel.messages || !channel.send) {
+    ctx.logger.warn('[HONEYPOT] Hinweis-Kanal ' + channelId + ' ist nicht beschreibbar oder kein Textkanal.');
+    return;
+  }
+
+  const totalBans = Number(ctx.db.get('securityStats', 'honeypotTotalBans', 0));
+  const content = [
+    '⛔ **SCHREIBE NICHT IN DIESEN CHANNEL!**',
+    '',
+    'Dieser Kanal ist ein Honeypot-Schutzkanal von Rheinland Netzwerk.',
+    'Wenn du hier schreibst oder eine App auslöst, werden deine Nachrichten der letzten 24 Stunden auf den vom Schutzsystem verwalteten Servern gelöscht und du erhältst einen permanenten Projektausschluss von Rheinland Netzwerk.',
+    '',
+    '**Bisher dauerhaft ausgeschlossene Personen: ' + totalBans + '**',
+  ].join('\n');
+
+  const panelKey = 'honeypot-warning:' + guild.id;
+  const savedId = ctx.db.get('panels', panelKey);
+  let warning = savedId ? await channel.messages.fetch(savedId).catch(() => null) : null;
+  if (!warning) {
+    const recent = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+    warning = recent
+      ? [...recent.values()].find((message) =>
+        message.author?.id === ctx.client.user.id
+        && message.content?.startsWith('⛔ **SCHREIBE NICHT IN DIESEN CHANNEL!**'))
+      : null;
+  }
+
+  if (warning) {
+    await warning.edit({ content, allowedMentions: { parse: [] } });
+  } else {
+    warning = await channel.send({ content, allowedMentions: { parse: [] } });
+  }
+  await ctx.db.set('panels', panelKey, warning.id);
+}
+
+async function enforceProjectExclusion(member, ctx) {
+  const record = ctx.db.get('projectExclusions', member.id, null);
+  if (!record) return false;
+  const reason = 'Rheinland Netzwerk: permanenter, projektweiter Honeypot-Ausschluss';
+  const result = await applyProjectExclusion(member.id, member.guild, ctx, reason);
+  await sendLog(
+    ctx,
+    'SERVER_LOG_CHANNEL_ID',
+    'Projektweite Sperrliste ausgelöst',
+    'Mitglied: ' + member.user.tag + ' (' + member.id + ')\nServer: ' + member.guild.name +
+    '\nErneuter Beitritt wurde gebannt. Erfolgreich gesperrte Server: ' + result.bannedGuildIds.length,
+  );
+  return true;
+}
+
 async function triggerHoneypot(message, ctx) {
   const invokingUserId = message.interactionMetadata?.user?.id
     ?? message.interaction?.user?.id
@@ -232,51 +337,45 @@ async function triggerHoneypot(message, ctx) {
   }
   honeypotProcessing.add(key);
   const reason = 'Rheinland Honeypot: Nachricht/App-Nutzung im gesperrten Kanal ' + message.channelId;
-  let banned = false;
+  let result = { bannedGuildIds: [], newlyBannedGuildIds: [], totalBans: Number(ctx.db.get('securityStats', 'honeypotTotalBans', 0)) };
   try {
-    // When an app responds to a command, use Discord's interaction metadata to
-    // ban the person who invoked it, not just the app's bot account.
-    try {
-      await message.guild.members.ban(invokingUserId, {
-        reason,
-        deleteMessageSeconds: 86400,
-      });
-      banned = true;
-    } catch (error) {
-      ctx.logger.error('[HONEYPOT] Permanenter Ban fehlgeschlagen für ' + invokingUserId + ': ' + error.message);
+    // Permanently exclude the triggering user from every server where this bot
+    // is installed. Discord is asked to remove their last 24 hours of messages
+    // in each of those servers as part of the ban.
+    result = await applyProjectExclusion(invokingUserId, message.guild, ctx, reason);
+
+    if (message.author.bot && message.author.id !== ctx.client.user.id && message.author.id !== invokingUserId) {
+      await applyProjectExclusion(
+        message.author.id,
+        message.guild,
+        ctx,
+        reason + ' (nicht freigegebene App)',
+      );
+      await removeForeignApplications(message.guild, ctx);
     }
 
-    if (message.author.bot) {
-      await removeForeignApplications(message.guild, ctx);
-      if (message.author.id !== ctx.client.user.id && message.author.id !== invokingUserId) {
-        await message.guild.members.ban(message.author.id, {
-          reason: reason + ' (nicht freigegebene App)',
-          deleteMessageSeconds: 86400,
-        }).catch((error) =>
-          ctx.logger.warn('[HONEYPOT] App-Bot ' + message.author.id + ' konnte nicht zusätzlich gebannt werden: ' + error.message));
-      }
-    }
+    await updateHoneypotNotice(message.guild, ctx);
 
     const actor = invokingUserId === message.author.id
       ? message.author
       : await ctx.client.users.fetch(invokingUserId).catch(() => null);
     if (actor && !actor.bot) {
-      const dmText = banned
-        ? 'Du wurdest dauerhaft vom Discord-Server Rheinland Netzwerk ausgeschlossen. Grund: Du hast eine Nachricht oder App im Honeypot-Schutzkanal ausgelöst.'
-        : 'Der Honeypot-Schutz von Rheinland Netzwerk wurde ausgelöst. Der automatische permanente Bann konnte wegen fehlender Bot-Rechte nicht gesetzt werden.';
-      await actor.send({ content: dmText }).catch((error) =>
+      await actor.send({
+        content: 'Du wurdest dauerhaft vom Discord-Server und von den durch das Rheinland-Schutzsystem verwalteten Projekten ausgeschlossen. Grund: Nutzung des Honeypot-Schutzkanals. Discord wurde angewiesen, deine Nachrichten der letzten 24 Stunden in diesen Servern zu löschen.',
+      }).catch((error) =>
         ctx.logger.warn('[HONEYPOT] DM an ' + invokingUserId + ' fehlgeschlagen: ' + error.message));
     }
 
     await sendLog(
       ctx,
       'SERVER_LOG_CHANNEL_ID',
-      banned ? 'Honeypot ausgelöst • permanenter Bann' : 'Honeypot ausgelöst • Bann fehlgeschlagen',
+      'Honeypot ausgelöst • Projektausschluss',
       'Auslösender Nutzer: ' + invokingUserId +
       '\nNachrichten-/App-Autor: ' + message.author.tag + ' (' + message.author.id + ')' +
       '\nKanal: <#' + message.channelId + '>' +
-      '\nPermanenter Bann: ' + (banned ? 'erfolgreich' : 'fehlgeschlagen') +
-      '\nNachrichten der letzten 24 Stunden: ' + (banned ? 'durch Discord-Löschoption angefordert' : 'nicht gelöscht'),
+      '\nErfolgreich gesperrte Server: ' + result.bannedGuildIds.length +
+      '\nBisher dauerhaft ausgeschlossene Personen: ' + result.totalBans +
+      '\nNachrichten der letzten 24 Stunden: Löschung per Discord-Ban angefordert.',
     );
   } finally {
     honeypotProcessing.delete(key);
@@ -298,6 +397,7 @@ export default {
     if (!guild) return;
     await enforceAccessPolicy(guild, ctx);
     await removeForeignApplications(guild, ctx);
+    await updateHoneypotNotice(guild, ctx);
   },
   async onRoleCreate(role, ctx) {
     await sanitizeRole(role, ctx);
@@ -310,6 +410,7 @@ export default {
     await removeForeignApplications(guild, ctx);
   },
   async onMemberAdd(member, ctx) {
+    if (await enforceProjectExclusion(member, ctx)) return;
     if (await removeUnauthorizedBot(member, ctx)) return;
     if (!bool('ANTI_RAID_ENABLED', true)) return;
 
