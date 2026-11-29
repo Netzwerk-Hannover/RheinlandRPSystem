@@ -94,12 +94,26 @@ async function sendTeamActionLog(ctx, title, description) {
   }
 }
 
-async function replyError(interaction, ctx, message) {
-  const mark = icon(ctx, 'xAnimatedRed');
-  await interaction.reply({ content: `${mark ? mark + ' ' : ''}${message}`, ephemeral: true });
+async function finishTeamAction(interaction, ctx, title, description) {
+  const message = await sendTeamActionLog(ctx, title, description);
+  await interaction.deleteReply().catch(() => null);
+  return message;
 }
 
-async function validateTeamRole(interaction, role, botMember) {
+async function replyError(interaction, ctx, message) {
+  const targetId = interaction.options.getUser('person')?.id ?? null;
+  const timestamp = Math.floor(Date.now() / 1000);
+  const description = [
+    `**Befehl:** /${interaction.commandName}`,
+    `**Betroffene Person:** ${targetId ? `<@${targetId}>` : 'Nicht verfügbar'}`,
+    `**Fehler:** ${message}`,
+    `**Ausgeführt von:** <@${interaction.user.id}>`,
+    `**Datum:** <t:${timestamp}:F>`,
+  ].join('\n');
+  await finishTeamAction(interaction, ctx, 'Teamaktion fehlgeschlagen', description);
+}
+
+async function validateTeamRoleasync function validateTeamRole(interaction, role, botMember) {
   const configured = teamHierarchyRoleIds();
   if (!configured.includes(role.id)) return 'Die ausgewählte Rolle ist nicht als Teamrang in der Konfiguration hinterlegt.';
   if (!roleCanBeManaged(role, botMember)) return 'Die Rolle kann nicht verwaltet werden. Prüfe Rollen verwalten und die Position der Bot-Rolle.';
@@ -206,12 +220,8 @@ async function handleTeamJoin(interaction, ctx, target, reason) {
   };
   await ctx.db.set('teamMemberships', target.id, record);
 
-  const done = icon(ctx, 'handshakeAnimated') || icon(ctx, 'checkAnimatedGreen');
-  await interaction.reply({
-    content: `${done ? done + ' ' : ''}<@${target.id}> ist dem Team beigetreten.\n**Teamrolle:** <@&${teamRole.id}>\n**Zusatzrolle:** ${extraRole ? `<@&${extraRole.id}>` : 'Keine'}\n**Grund:** ${reason}\n**Ausgeführt von:** <@${interaction.user.id}>\n**Datum:** <t:${Math.floor(now / 1000)}:F>\n**Probezeit:** 3 Tage (bis <t:${Math.floor(record.probationUntil / 1000)}:F>)`,
-    allowedMentions: { parse: [], users: [target.id, interaction.user.id], roles: [] },
-  });
-  await sendTeamActionLog(ctx, 'Teambeitritt', `<@${target.id}> ist dem Team beigetreten.\nTeamrolle: <@&${teamRole.id}>\nZusatzrolle: ${extraRole ? `<@&${extraRole.id}>` : 'Keine'}\nGrund: ${reason}\nAusgeführt von: <@${interaction.user.id}>\nDatum: <t:${Math.floor(now / 1000)}:F>\nProbezeit: 3 Tage (bis <t:${Math.floor(record.probationUntil / 1000)}:F>)`);
+  await finishTeamAction(interaction, ctx, 'Teambeitritt',
+    `<@${target.id}> ist dem Team beigetreten.\nTeamrolle: <@&${teamRole.id}>\nZusatzrolle: ${extraRole ? `<@&${extraRole.id}>` : 'Keine'}\nGrund: ${reason}\nAusgeführt von: <@${interaction.user.id}>\nDatum: <t:${Math.floor(now / 1000)}:F>\nProbezeit: 3 Tage (bis <t:${Math.floor(record.probationUntil / 1000)}:F>)`);
 }
 
 async function handleTeamKick(interaction, ctx, target, reason) {
@@ -221,16 +231,23 @@ async function handleTeamKick(interaction, ctx, target, reason) {
     ?? await interaction.guild.members.fetch(ctx.client.user.id).catch(() => null);
   const invalidTeamRole = await validateTeamRole(interaction, teamRole, botMember);
   if (invalidTeamRole) return replyError(interaction, ctx, invalidTeamRole);
-  if (storedMembership?.teamRoleId === teamRole.id && storedMembership.extraRoleId && !storedExtraRole && !selectedExtraRole) {
+  const storedMembership = ctx.db.get('teamMemberships', target.id);
+  const storedExtraRoleId = storedMembership?.teamRoleId === teamRole.id ? storedMembership.extraRoleId : null;
+  const storedExtraRole = storedExtraRoleId
+    ? await interaction.guild.roles.fetch(storedExtraRoleId).catch(() => null)
+    : null;
+  const selectedExtraRole = extraRole ?? storedExtraRole;
+
+  if (storedExtraRoleId && !storedExtraRole && !extraRole) {
     return replyError(interaction, ctx, 'Die beim Teambeitritt gespeicherte Zusatzrolle existiert nicht mehr. Prüfe die Teammitgliedschaft, bevor du den Kick ausführst.');
   }
-  if (extraRole && (extraRole.managed || !roleCanBeManaged(extraRole, botMember) || protectedExtraRoleIds().includes(extraRole.id))) {
+  if (selectedExtraRole && (selectedExtraRole.managed || !roleCanBeManaged(selectedExtraRole, botMember) || protectedExtraRoleIds().includes(selectedExtraRole.id))) {
     return replyError(interaction, ctx, 'Die Zusatzrolle ist nicht verwaltbar oder ist bereits eine geschützte Systemrolle.');
   }
   if (!target.manageable) return replyError(interaction, ctx, 'Die Person kann wegen der Discord-Rollenhierarchie nicht verwaltet werden.');
   if (!target.roles.cache.has(teamRole.id)) return replyError(interaction, ctx, 'Die Person besitzt die ausgewählte Teamrolle nicht.');
 
-  const removeIds = [teamRole.id, ...(extraRole && target.roles.cache.has(extraRole.id) ? [extraRole.id] : [])];
+  const removeIds = [teamRole.id, ...(selectedExtraRole && target.roles.cache.has(selectedExtraRole.id) ? [selectedExtraRole.id] : [])];
   try {
     await target.roles.remove(removeIds, `Team-Austritt durch ${interaction.user.tag}: ${reason}`);
   } catch (error) {
@@ -240,12 +257,8 @@ async function handleTeamKick(interaction, ctx, target, reason) {
   const existing = ctx.db.get('teamMemberships', target.id);
   if (!existing || existing.teamRoleId === teamRole.id) await ctx.db.delete('teamMemberships', target.id);
 
-  const done = icon(ctx, 'redDotAnimated') || icon(ctx, 'xAnimatedRed');
-  await interaction.reply({
-    content: `${done ? done + ' ' : ''}<@${target.id}> wurde aus dem Team entfernt.\n**Entfernte Teamrolle:** <@&${teamRole.id}>\n**Entfernte Zusatzrolle:** ${extraRole ? `<@&${extraRole.id}>` : 'Keine'}\n**Grund:** ${reason}\n**Ausgeführt von:** <@${interaction.user.id}>\n**Datum:** <t:${Math.floor(Date.now() / 1000)}:F>`,
-    allowedMentions: { parse: [], users: [target.id, interaction.user.id], roles: [] },
-  });
-  await sendTeamActionLog(ctx, 'Teammitglied entfernt', `<@${target.id}> wurde aus dem Team entfernt.\nEntfernte Teamrolle: <@&${teamRole.id}>\nEntfernte Zusatzrolle: ${extraRole ? `<@&${extraRole.id}>` : 'Keine'}\nGrund: ${reason}\nAusgeführt von: <@${interaction.user.id}>\nDatum: <t:${Math.floor(Date.now() / 1000)}:F>`);
+  await finishTeamAction(interaction, ctx, 'Teammitglied entfernt',
+    `<@${target.id}> wurde aus dem Team entfernt.\nEntfernte Teamrolle: <@&${teamRole.id}>\nEntfernte Zusatzrolle: ${selectedExtraRole ? `<@&${selectedExtraRole.id}>` : 'Keine'}\nGrund: ${reason}\nAusgeführt von: <@${interaction.user.id}>\nDatum: <t:${Math.floor(Date.now() / 1000)}:F>`);
 }
 
 async function handleRankChange(interaction, ctx, target, reason, direction) {
@@ -286,11 +299,8 @@ async function handleRankChange(interaction, ctx, target, reason, direction) {
   }
 
   const action = direction === 'up' ? 'befördert' : 'herabgestuft';
-  await interaction.reply({
-    content: `${icon(ctx, 'checkAnimatedGreen')} <@${target.id}> wurde ${action}.\n**Alte Rolle:** <@&${oldRole.id}>\n**Neue Rolle:** <@&${newRole.id}>\n**Grund:** ${reason}\n**Ausgeführt von:** <@${interaction.user.id}>\n**Datum:** <t:${Math.floor(Date.now() / 1000)}:F>`,
-    allowedMentions: { parse: [], users: [target.id, interaction.user.id], roles: [] },
-  });
-  await sendTeamActionLog(ctx, direction === 'up' ? 'Teammitglied befördert' : 'Teammitglied herabgestuft',
+  await finishTeamAction(interaction, ctx,
+    direction === 'up' ? 'Teammitglied befördert' : 'Teammitglied herabgestuft',
     `<@${target.id}> wurde ${action}.\nAlte Rolle: <@&${oldRole.id}>\nNeue Rolle: <@&${newRole.id}>\nGrund: ${reason}\nAusgeführt von: <@${interaction.user.id}>\nDatum: <t:${Math.floor(Date.now() / 1000)}:F>`);
 }
 
@@ -340,11 +350,7 @@ async function handleTeamWarn(interaction, ctx, target, reason) {
   };
   await ctx.db.set('teamWarnings', target.id, warning);
 
-  await interaction.reply({
-    content: `${icon(ctx, 'warningAnimated')} <@${target.id}> hat eine Teamverwarnung erhalten.\n**Warnstufe:** ${level}/3\n**Grund:** ${reason}\n**Ausgeführt von:** <@${interaction.user.id}>\n**Datum:** <t:${Math.floor(now / 1000)}:F>\n**Automatische Entfernung:** <t:${Math.floor(warning.expiresAt / 1000)}:F> (<t:${Math.floor(warning.expiresAt / 1000)}:R>)`,
-    allowedMentions: { parse: [], users: [target.id, interaction.user.id], roles: [] },
-  });
-  await sendTeamActionLog(ctx, `Teamverwarnung ${level}/3`,
+  await finishTeamAction(interaction, ctx, `Teamverwarnung ${level}/3`,
     `<@${target.id}> erhielt eine Teamverwarnung.\nWarnrolle: <@&${selectedRoleId}>\nGrund: ${reason}\nAusgeführt von: <@${interaction.user.id}>\nDatum: <t:${Math.floor(now / 1000)}:F>\nAutomatische Entfernung: <t:${Math.floor(warning.expiresAt / 1000)}:F>`);
 }
 
@@ -361,6 +367,9 @@ export default {
   },
   async execute(interaction, ctx) {
     if (!await requireTeamManagement(interaction)) return;
+    if (!interaction.deferred && !interaction.replied) {
+      await interaction.deferReply({ ephemeral: true });
+    }
     if (!interaction.inGuild()) return replyError(interaction, ctx, 'Dieser Befehl funktioniert nur auf dem Rheinland Netzwerk Server.');
 
     const target = await getTarget(interaction);
