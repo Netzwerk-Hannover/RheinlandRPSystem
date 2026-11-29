@@ -249,9 +249,12 @@ try {
 } catch (error) {
   logger.error(`Login fehlgeschlagen: ${error.stack ?? error.message}`);
   const rateLimited = error?.status === 429 || error?.code === 4008 || /rate.?limit|too many requests/i.test(error?.message ?? '');
-  if (rateLimited) {
-    logger.error('[GATEWAY] Kein sofortiger Prozess-Neustart: Dadurch würden weitere Login-/IDENTIFY-Versuche ausgelöst. Prozess bleibt im Wartezustand. Prüfe das Discord-Sessionlimit und starte erst nach Freigabe erneut.');
-    // Verhindert einen automatischen Hosting-Restart-Loop nach einem Rate-Limit.
+  const rejectedToken = error?.status === 401 || /HTTP 401|TokenInvalid|token abgelehnt/i.test(error?.message ?? error?.name ?? '');
+  if (rateLimited || rejectedToken) {
+    logger.error(rateLimited
+      ? '[GATEWAY] Kein sofortiger Prozess-Neustart: Dadurch würden weitere Login-/IDENTIFY-Versuche ausgelöst. Prozess bleibt im Wartezustand. Prüfe das Discord-Sessionlimit und starte erst nach Freigabe erneut.'
+      : '[GATEWAY] Discord hat den Token abgelehnt. Prozess bleibt ohne weitere Login-Versuche stehen. Token im Developer Portal erneuern und im Bot-Hosting aktualisieren.');
+    // Verhindert automatische Hosting-Restart-Loops und wiederholte ungültige Anfragen.
     while (true) await sleep(60 * 60 * 1000);
   } else {
     process.exitCode = 1;
