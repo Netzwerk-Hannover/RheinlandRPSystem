@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { env } from '../core/config.js';
-import { brandedEmbed } from '../core/brand.js';
+import { brandedEmbed, toComponentsV2Payload } from '../core/brand.js';
 
 export default {
   name: 'server-boost',
@@ -31,11 +31,11 @@ export default {
       ctx.logger.warn('[BOOST] assets/Boot.png beziehungsweise assets/Boost.png fehlt. Boost-Nachricht wird ohne Hauptbild gesendet.');
     }
 
-    await channel.send({
+    await channel.send(toComponentsV2Payload({
       content: `<@${newMember.id}>`,
       embeds: [embed],
       files,
       allowedMentions: { users: [newMember.id] },
-    });
+    }));
   },
 };

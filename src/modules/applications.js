@@ -1,6 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, SlashCommandBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
 import { env, int, list } from '../core/config.js';
-import { attachAsset, brandedEmbed, sendLog, sendPanel } from '../core/brand.js';
+import { attachAsset, brandedEmbed, sendLog, sendPanel, toComponentsV2Payload } from '../core/brand.js';
 import { hasAnyRole, isStaff } from '../core/permissions.js';
 
 const teamRow = () => new ActionRowBuilder().addComponents(
@@ -112,7 +112,7 @@ export default {
       await ctx.db.set('applications', key, data);
       await i.message.edit(await attachAsset({ embeds: [brandedEmbed(`Bewerbung ${data.status === 'accepted' ? 'angenommen' : 'abgelehnt'}`, `Bewerbung von <@${data.userId}>\nBearbeitet von: <@${i.user.id}>\nStatus: **${data.status === 'accepted' ? 'Angenommen' : 'Abgelehnt'}**`)], components: [] }, 'Bewerbung'));
       const applicant = await ctx.client.users.fetch(data.userId).catch(() => null);
-      await applicant?.send({ embeds: [brandedEmbed(data.status === 'accepted' ? 'Deine Bewerbung wurde angenommen' : 'Rückmeldung zu deiner Bewerbung', data.status === 'accepted' ? 'Deine Bewerbung bei Rheinland Netzwerk wurde angenommen. Das Team informiert dich über die nächsten Schritte.' : 'Deine Bewerbung wurde diesmal leider nicht angenommen. Vielen Dank für dein Interesse an Rheinland Netzwerk.')] }).catch(() => null);
+      await applicant?.send(toComponentsV2Payload({ embeds: [brandedEmbed(data.status === 'accepted' ? 'Deine Bewerbung wurde angenommen' : 'Rückmeldung zu deiner Bewerbung', data.status === 'accepted' ? 'Deine Bewerbung bei Rheinland Netzwerk wurde angenommen. Das Team informiert dich über die nächsten Schritte.' : 'Deine Bewerbung wurde diesmal leider nicht angenommen. Vielen Dank für dein Interesse an Rheinland Netzwerk.')] })).catch(() => null);
       await i.reply({ content: `Bewerbung wurde ${data.status === 'accepted' ? 'angenommen' : 'abgelehnt'}. Die Person wurde per DM benachrichtigt.`, ephemeral: true });
       await sendLog(ctx, 'TEAM_LOG_CHANNEL_ID', 'Bewerbungsentscheidung', `Bewerbung von <@${data.userId}> wurde ${data.status === 'accepted' ? 'angenommen' : 'abgelehnt'}\nBearbeitet von: ${i.user}`);
       return true;

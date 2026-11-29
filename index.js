@@ -7,7 +7,7 @@ import {
 import { env, bool, teamRoleConfigStatus } from './src/core/config.js';
 import { JsonStore } from './src/core/store.js';
 import { logger } from './src/core/logger.js';
-import { sendLog } from './src/core/brand.js';
+import { sendLog, toComponentsV2Payload } from './src/core/brand.js';
 import { loadModules } from './src/core/module-loader.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -173,7 +173,21 @@ client.once(Events.ClientReady, async (readyClient) => {
   await sendLog(ctx, 'LOG_CHANNEL_ID', 'Bot gestartet', `Rheinland Netzwerk ist online.\nNode.js: ${process.version}\nGeladene Module: ${modules.length}\nSlash-Commands: ${commandJson.length}`);
 });
 
+function patchInteractionOutput(interaction) {
+  for (const method of ['reply', 'followUp', 'editReply', 'update']) {
+    const original = interaction[method];
+    if (typeof original !== 'function' || original.__rheinlandV2) continue;
+    const wrapped = function (payload, ...args) {
+      return original.call(this, toComponentsV2Payload(payload), ...args);
+    };
+    Object.defineProperty(wrapped, '__rheinlandV2', { value: true });
+    try { interaction[method] = wrapped; }
+    catch (error) { logger.warn('[EMBEDS] Interaction-Ausgabe ' + method + ' konnte nicht zentral angepasst werden: ' + error.message); }
+  }
+}
+
 client.on(Events.InteractionCreate, async (interaction) => {
+  patchInteractionOutput(interaction);
   try {
     if (interaction.isChatInputCommand()) {
       const expectedApplicationId = env('COMMAND_APPLICATION_ID', '1570178253589577869');

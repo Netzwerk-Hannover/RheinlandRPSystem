@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { env } from '../core/config.js';
-import { brandedEmbed } from '../core/brand.js';
+import { brandedEmbed, toComponentsV2Payload } from '../core/brand.js';
 
 export default {
   name: 'welcome-leave',
@@ -25,12 +25,12 @@ export default {
       ctx.logger.warn('[WELCOME] assets/Willkommen.png fehlt. Willkommensnachricht wird ohne Hauptbild gesendet.');
     }
 
-    await channel.send({
+    await channel.send(toComponentsV2Payload({
       content: `<@${member.id}>`,
       embeds: [embed],
       files,
       allowedMentions: { users: [member.id] },
-    });
+    }));
   },
   async onMemberRemove(member, ctx) {
     const channelId = env('LEAVE_CHANNEL_ID');
@@ -50,6 +50,6 @@ export default {
     } catch {
       ctx.logger.warn('[WELCOME] assets/Verlassen.png fehlt. Austrittsnachricht wird ohne Hauptbild gesendet.');
     }
-    await channel.send({ embeds: [embed], files });
+    await channel.send(toComponentsV2Payload({ embeds: [embed], files }));
   },
 };
