@@ -50,7 +50,7 @@ Die Datenbank liegt in `DATA_DIR/rheinland-data.json`. Auf Bot-Hosting muss `DAT
 
 ## Slash-Commands
 
-Slash-Commands werden beim Start aus den Modulen registriert. Ist `GUILD_ID` gesetzt, werden sie direkt für diesen Server registriert. Es gibt absichtlich keine Settings-Slash-Commands; Einstellungen erfolgen zentral über `.env`.
+Slash-Commands werden vor dem Gateway-Login aus allen geladenen Modulen erstellt und ausschließlich als Guild-Commands für `GUILD_ID` registriert. Die Registrierung ersetzt die bisherige Server-Liste vollständig, entfernt alte globale Commands und liest die Liste anschließend zur Kontrolle von Discord zurück. Bei einem API-Fehler oder einer unvollständigen Liste bricht der Start ab, statt einen scheinbar aktiven Bot ohne aktuelle Commands zu starten. `COMMAND_CHANNEL_ID` beschränkt die Ausführung optional auf einen bestimmten Textkanal. Es gibt absichtlich keine Settings-Slash-Commands; Einstellungen erfolgen zentral über `.env`.
 
 ## Prüfung
 

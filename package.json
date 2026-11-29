@@ -5,10 +5,12 @@
   "type": "module",
   "description": "Modularer Discord-Bot für Rheinland Netzwerk",
   "main": "index.js",
-  "engines": { "node": ">=24.0.0" },
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "start": "node index.js",
-    "check": "node --check index.js && node scripts/check-modules.js"
+    "check": "node --check index.js && node --check src/core/command-sync.js && node scripts/check-modules.js"
   },
   "dependencies": {
     "@discordjs/voice": "^0.19.0",

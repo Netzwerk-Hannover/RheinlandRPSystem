@@ -5,6 +5,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const directory = path.join(root, 'src', 'modules');
+const coreDirectory = path.join(root, 'src', 'core');
+const coreFiles = (await readdir(coreDirectory)).filter((file) => file.endsWith('.js')).sort();
 const entries = await readdir(directory, { withFileTypes: true });
 const files = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).map((entry) => entry.name).sort();
 const unexpectedEntries = entries.filter((entry) => !entry.isFile() || !entry.name.endsWith('.js'));
@@ -30,6 +32,15 @@ function checkRequiredOptionOrder(command) {
   return issues;
 }
 let failed = false;
+
+for (const file of coreFiles) {
+  const absolute = path.join(coreDirectory, file);
+  const syntax = spawnSync(process.execPath, ['--check', absolute], { encoding: 'utf8' });
+  if (syntax.status !== 0) {
+    failed = true;
+    process.stderr.write('FEHLER src/core/' + file + ': ' + (syntax.stderr || syntax.stdout).trim() + '\\n');
+  }
+}
 
 for (const entry of unexpectedEntries) {
   failed = true;
