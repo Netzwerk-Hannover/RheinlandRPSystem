@@ -184,9 +184,13 @@ async function handleTeamJoin(interaction, ctx, target, reason) {
     if (addedTeamRole) await target.roles.add(teamRole, `Teambeitritt durch ${interaction.user.tag}: ${reason}`);
     if (addedExtraRole) await target.roles.add(extraRole, `Zusatzrolle beim Teambeitritt durch ${interaction.user.tag}`);
   } catch (error) {
-    if (addedTeamRole && target.roles.cache.has(teamRole.id)) {
-      await target.roles.remove(teamRole, 'Rollback nach fehlgeschlagener Teambeitritts-Rollenvergabe').catch((rollbackError) =>
-        ctx.logger.error(`[TEAM] Rollback der Teamrolle für ${target.id} fehlgeschlagen: ${rollbackError.message}`));
+    const rollbackIds = [
+      ...(addedExtraRole && target.roles.cache.has(extraRole.id) ? [extraRole.id] : []),
+      ...(addedTeamRole && target.roles.cache.has(teamRole.id) ? [teamRole.id] : []),
+    ];
+    if (rollbackIds.length) {
+      await target.roles.remove(rollbackIds, 'Rollback nach fehlgeschlagener Teambeitritts-Rollenvergabe').catch((rollbackError) =>
+        ctx.logger.error(`[TEAM] Rollen-Rollback für ${target.id} fehlgeschlagen: ${rollbackError.message}`));
     }
     return replyError(interaction, ctx, `Rollen konnten nicht vollständig vergeben werden. Es wurde ein Rollback versucht. Details: ${error.message}`);
   }
@@ -217,8 +221,11 @@ async function handleTeamKick(interaction, ctx, target, reason) {
     ?? await interaction.guild.members.fetch(ctx.client.user.id).catch(() => null);
   const invalidTeamRole = await validateTeamRole(interaction, teamRole, botMember);
   if (invalidTeamRole) return replyError(interaction, ctx, invalidTeamRole);
-  if (extraRole && (extraRole.managed || !roleCanBeManaged(extraRole, botMember) || teamHierarchyRoleIds().includes(extraRole.id))) {
-    return replyError(interaction, ctx, 'Die Zusatzrolle ist nicht verwaltbar oder ist bereits ein geschützter Teamrang.');
+  if (storedMembership?.teamRoleId === teamRole.id && storedMembership.extraRoleId && !storedExtraRole && !selectedExtraRole) {
+    return replyError(interaction, ctx, 'Die beim Teambeitritt gespeicherte Zusatzrolle existiert nicht mehr. Prüfe die Teammitgliedschaft, bevor du den Kick ausführst.');
+  }
+  if (extraRole && (extraRole.managed || !roleCanBeManaged(extraRole, botMember) || protectedExtraRoleIds().includes(extraRole.id))) {
+    return replyError(interaction, ctx, 'Die Zusatzrolle ist nicht verwaltbar oder ist bereits eine geschützte Systemrolle.');
   }
   if (!target.manageable) return replyError(interaction, ctx, 'Die Person kann wegen der Discord-Rollenhierarchie nicht verwaltet werden.');
   if (!target.roles.cache.has(teamRole.id)) return replyError(interaction, ctx, 'Die Person besitzt die ausgewählte Teamrolle nicht.');
