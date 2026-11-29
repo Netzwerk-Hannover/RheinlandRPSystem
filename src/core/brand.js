@@ -4,6 +4,60 @@ import { env } from './config.js';
 
 const missingAssets = new Set();
 
+const channelAssetRules = [
+  [/TEAM_REQUIREMENTS/i, 'Voraussetzungen.png'],
+  [/FRACTION_APPLICATION/i, 'Fraktionsbewerbung.png'],
+  [/APPLICATION/i, 'Bewerbung.png'],
+];
+
+const assetRules = [
+  [/fraktionsbewerbung|fraktion.{0,20}(beantrag|bewerb)/i, 'Fraktionsbewerbung.png'],
+  [/discord.{0,12}regelwerk/i, 'Discord-Regelwerk.png'],
+  [/ingame.{0,12}regelwerk/i, 'Ingame-Regelwerk.png'],
+  [/team.{0,12}regelwerk/i, 'Team-Regelwerk.png'],
+  [/content.{0,12}creator.{0,12}regelwerk/i, 'Content-Creator-Regelwerk.png'],
+  [/voraussetzungen?|anforderungen/i, 'Voraussetzungen.png'],
+  [/willkommen|begr[uü]ssung|welcome/i, 'Willkommen.png'],
+  [/verlassen|abschied|leave/i, 'Verlassen.png'],
+  [/boost|booster/i, 'Boost.png'],
+  [/verify|verifizierung|sicherheitspr[uü]fung/i, 'Verify.png'],
+  [/server.?code|beitrittsanleitung/i, 'Servercode.png'],
+  [/safe.?zones?|safezones?/i, 'Safezones.png'],
+  [/ticket/i, 'Ticket.png'],
+  [/support/i, 'Support.png'],
+  [/faq/i, 'FAQ.png'],
+  [/bug|fehlerbericht/i, 'Bug.png'],
+  [/vorschlag|suggestion/i, 'Vorschlaege.png'],
+  [/team.?bewerbung|bewerbung.{0,20}team/i, 'Bewerbung.png'],
+  [/teamliste|team.?uebersicht|team.?übersicht/i, 'Teamliste.png'],
+  [/teambesprech|team.?meeting/i, 'Teambesprechung.png'],
+  [/schichtuebersicht|schicht.?übersicht/i, 'Schichtuebersicht.png'],
+  [/schichtsystem|schicht/i, 'Schichtsystem.png'],
+  [/fraktionsnews/i, 'Fraktionsnews.png'],
+  [/fraktion/i, 'Fraktionen.png'],
+  [/leitstelle|einsatzmeldung|einsatzsystem/i, 'Leitstelle.png'],
+  [/einf[uü]hrung/i, 'Einfuehrung.png'],
+  [/self.?roles?|selbstrollen|rollenwahl/i, 'Selfroles.png'],
+  [/zeitung|neuigkeiten|\bnews\b/i, 'News.png'],
+  [/moderation|modlog/i, 'Moderation.png'],
+  [/hilfe|befehlsuebersicht|befehlsübersicht|\bhelp\b/i, 'Hilfe.png'],
+  [/ic.?rechte/i, 'IC-Rechte.png'],
+  [/botnachricht|bot.?dm/i, 'Botnachricht.png'],
+];
+
+function assetFor(title, channelEnv = '') {
+  const channel = String(channelEnv ?? '');
+  for (const [pattern, filename] of channelAssetRules) {
+    if (pattern.test(channel)) return filename;
+  }
+
+  const normalizedTitle = String(title ?? '');
+  for (const [pattern, filename] of assetRules) {
+    if (pattern.test(normalizedTitle)) return filename;
+  }
+  return null;
+}
+
 const COMPONENTS_V2_FLAG = 1 << 15;
 
 // Increment this revision whenever the shared message layout changes.
