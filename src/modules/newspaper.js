@@ -1,7 +1,7 @@
 import { SlashCommandBuilder } from 'discord.js';
 import { env } from '../core/config.js';
 import { attachAsset, brandedEmbed, sendLog } from '../core/brand.js';
-import { requireStaff } from '../core/permissions.js';
+import { requireEventManagement } from '../core/permissions.js';
 
 export default {
   name: 'zeitungssystem',
@@ -11,7 +11,7 @@ export default {
     .addAttachmentOption((o) => o.setName('bild').setDescription('Bild für den Artikel').setRequired(false))
     .addBooleanOption((o) => o.setName('ping').setDescription('News-Rolle erwähnen').setRequired(false)).toJSON()],
   async execute(i, ctx) {
-    if (!await requireStaff(i)) return;
+    if (!await requireEventManagement(i)) return;
     const channelId = env('NEWS_CHANNEL_ID'); const channel = channelId ? await ctx.client.channels.fetch(channelId).catch(() => null) : null;
     if (!channel?.isTextBased()) { await i.reply({ content: 'NEWS_CHANNEL_ID ist nicht eingerichtet.', ephemeral: true }); return; }
     const attachment = i.options.getAttachment('bild');

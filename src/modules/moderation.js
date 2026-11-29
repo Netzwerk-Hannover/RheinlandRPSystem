@@ -1,6 +1,6 @@
-import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import { SlashCommandBuilder } from 'discord.js';
 import { sendLog } from '../core/brand.js';
-import { requireStaff } from '../core/permissions.js';
+import { isTestModerator, requireModerator } from '../core/permissions.js';
 
 export default {
   name: 'moderation',
@@ -14,8 +14,12 @@ export default {
     new SlashCommandBuilder().setName('slowmode').setDescription('Setzt den Slowmode im aktuellen Kanal').addIntegerOption((o) => o.setName('sekunden').setDescription('0 bis 21600').setRequired(true).setMinValue(0).setMaxValue(21600)).toJSON(),
   ],
   async execute(i, ctx) {
-    if (!await requireStaff(i)) return;
+    if (!await requireModerator(i)) return;
     const command = i.commandName;
+    if (isTestModerator(i.member) && !['warn', 'timeout', 'untimeout'].includes(command)) {
+      await i.reply({ content: 'Test-Moderatoren dürfen zunächst nur Verwarnungen und Timeouts verwalten.', ephemeral: true });
+      return;
+    }
     if (command === 'purge') {
       const amount = i.options.getInteger('anzahl');
       if (!i.channel?.bulkDelete) { await i.reply({ content: 'In diesem Kanal ist das nicht möglich.', ephemeral: true }); return; }

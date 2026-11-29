@@ -1,7 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, SlashCommandBuilder } from 'discord.js';
 import { env, list } from '../core/config.js';
 import { attachAsset, brandedEmbed, sendLog, sendPanel } from '../core/brand.js';
-import { requireStaff } from '../core/permissions.js';
+import { requireFactionManagement } from '../core/permissions.js';
 
 const factionCommand = new SlashCommandBuilder().setName('fraktion').setDescription('Verwaltet die Fraktionen')
   .addSubcommand((s) => s.setName('erstellen').setDescription('Fraktion erstellen').addStringOption((o) => o.setName('name').setDescription('Name').setRequired(true)).addUserOption((o) => o.setName('leitung').setDescription('Fraktionsleitung').setRequired(true)).addRoleOption((o) => o.setName('rolle').setDescription('Discord-Rolle der Fraktion').setRequired(false)))
@@ -57,7 +57,7 @@ export default {
       await i.reply(await attachAsset({ embeds: [await buildFactionEmbed(ctx)], ephemeral: i.commandName === 'fraktion' }, 'Fraktionen')); return;
     }
     if (i.commandName === 'fraknews') {
-      if (!await requireStaff(i)) return;
+      if (!await requireFactionManagement(i)) return;
       const channelId = env('FRACTION_NEWS_CHANNEL_ID');
       const channel = channelId ? await ctx.client.channels.fetch(channelId).catch(() => null) : null;
       if (!channel?.isTextBased()) { await i.reply({ content: 'FRACTION_NEWS_CHANNEL_ID ist nicht eingerichtet.', ephemeral: true }); return; }
@@ -66,7 +66,7 @@ export default {
       await channel.send(await attachAsset({ content: roleId ? `<@&${roleId}>` : undefined, embeds: [newsEmbed], allowedMentions: { roles: roleId ? [roleId] : [] } }, 'Fraktionsnews'));
       await i.reply({ content: 'Fraktions-News wurden veröffentlicht.', ephemeral: true }); return;
     }
-    if (!await requireStaff(i)) return;
+    if (!await requireFactionManagement(i)) return;
     const sub = i.options.getSubcommand(); const name = i.options.getString('name');
     if (sub === 'erstellen') {
       const leader = i.options.getUser('leitung');

@@ -1,6 +1,6 @@
 # Rheinland Netzwerk Bot
 
-Modularer Discord-Bot für Rheinland Netzwerk. Einstiegspunkt ist die **index.js im Repository-Hauptverzeichnis**. Zielplattform ist Bot-Hosting mit **Node.js 24**. Alle Server-IDs, Rollen, Kanäle und Moduloptionen werden zentral über `.env` konfiguriert.
+Modularer Discord-Bot für Rheinland Netzwerk. Einstiegspunkt ist die **index.js im Repository-Hauptverzeichnis**. Zielplattform ist Bot-Hosting mit **Node.js 24**. Alle Server-IDs, Rollen, Kanäle und Moduloptionen werden zentral über `.env` konfiguriert. Die 20 Teamränge haben jeweils eine eigene `TEAM_ROLE_*_ID`-Variable mit den aktuell gelieferten Discord-Rollen-IDs und einer festen Rangfolge im Code. Die Teamliste zeigt jede Person ausschließlich unter ihrem höchsten Teamrang und verwendet die kurzen Rollennamen ohne Rollen-ID oder weitere Zusatzrollen.
 
 ## Installation auf Bot-Hosting
 
@@ -8,7 +8,7 @@ Modularer Discord-Bot für Rheinland Netzwerk. Einstiegspunkt ist die **index.js
 2. Runtime auf **Node.js 24** stellen.
 3. Startbefehl: `node index.js`. Die Datei `index.js` liegt direkt im Repository-Root.
 4. `npm install` ausführen.
-5. `.env.example` kopieren und als `.env` speichern. Bot-Token, Client-ID, Guild-ID und die noch fehlenden Rollen-IDs selbst im Hosting eintragen. **Nie einen Bot-Token in GitHub oder in einen Chat kopieren.**
+5. Bei einem neuen Setup `.env.example` als Vorlage für `.env` verwenden. Eine vorhandene `.env` nicht überschreiben, damit deine Zugangsdaten erhalten bleiben. Bot-Token, Client-ID und die noch fehlenden Rollen-IDs in der Hosting-Umgebung eintragen. **Nie einen Bot-Token in GitHub oder in einen Chat kopieren.**
 6. Das animierte GIF als `assets/logo.gif` hochladen. `BOT_AVATAR_ON_START=true` lädt es beim Start als Bot-Avatar hoch.
 7. Im Discord Developer Portal mindestens Server Members Intent und Message Content Intent einschalten.
 
@@ -28,11 +28,21 @@ Jede Ticketart kann eigene Teamrollen erhalten (`TICKET_*_ROLE_IDS`). Ein Teammi
 
 ## Module
 
-Alle Module liegen einzeln unter `src/modules/` und werden automatisch geladen: Bewerbungen, Autorollen, Blacklist, Bot-DMs/IC-Rechte, Boosts, Bugs, Leitstelle/Einsätze, FAQ-Forum, Fraktionen, Hilfe, Einführung, Server-/Discord-/Team-Logs, Moderation, Zeitung, Regelwerke, Safezones, Anti-Raid/Anti-Nuke/Anti-Spam/Honeypot, Selfroles, Server-Code, Schichtsystem, Vorschläge, Support-Ping, Teamliste, Teamverwaltung, Team-Besprechung, Tickets, Verify, 24/7-Voice, Willkommen/Verlassen.
+Jedes Modul liegt als genau eine eigene JavaScript-Datei direkt unter `src/modules/` und wird automatisch geladen. Es gibt keine Sammeldatei und keine verschachtelten Modulordner. `npm run check` prüft zusätzlich, dass die Modulnamen eindeutig sind.
+
+Die vorhandenen Funktionen umfassen: Bewerbungen, Autorolle, Blacklist, Bot-DMs/IC-Rechte, Boosts, Bugs, Leitstelle/Einsätze, FAQ-Forum, Fraktionen, Hilfe, Einführung, Server-/Discord-/Team-Logs, Moderation, Zeitung, Regelwerke, Safezones, Anti-Raid/Anti-Nuke/Anti-Spam/Honeypot, Selfroles, Server-Code, Schichtsystem, Vorschläge, Support-Ping, Teamliste, Teamverwaltung, Team-Besprechung, Tickets, Verify, 24/7-Voice, Willkommen/Verlassen. Die Teamliste und Beförderungen verwenden dieselbe Rangfolge aus den einzelnen `TEAM_ROLE_*_ID`-Variablen. `/teamupdate` ist auf die Rolle `SERVER_TEAM_ROLE_ID` beschränkt; Warnstufen verwenden `TEAM_WARN_1_ROLE_ID` bis `TEAM_WARN_3_ROLE_ID`.
+
+## Team-Rangordnung und Rechte
+
+Die Teamrollen werden in `.env.example` einzeln eingetragen. Die Reihenfolge ist fest: Projektinhaber, Stv. Projektinhaber, Projektleitung, Stv. Projektleitung, Management, Stv. Management, Teamleitung, Stv. Teamleitung, Fraktionverwaltung, Eventmanager, Stv. Eventmanager, Head Admin, Admin, Test Admin, Head Moderator, Moderator, Test Moderator, Head Supporter, Supporter und Test Supporter.
+
+Die ersten acht Ränge gehören zur Management-Gruppe. Head Admin und Admin gehören zur Admin-Gruppe. Test Admin und Test Moderator dürfen zunächst nur Verwarnungen und Timeouts ausführen; vollständige Moderationsbefehle bleiben den regulären Moderator-Rängen vorbehalten; die drei Support-Ränge werden für Support-Tickets und Support-Pings verwendet. Fraktionverwaltung kann die Fraktionsverwaltung nutzen; Eventmanager können Zeitungs-/News-Beiträge veröffentlichen und Einsätze verwalten. Zusätzliche Rollen können über die Gruppenvariablen in `.env` ergänzt werden.
+
+Wenn mindestens eine neue `TEAM_ROLE_*_ID`-Variable gesetzt ist, bilden diese Variablen die Rangfolge. `TEAM_HIERARCHY_ROLE_IDS` und `TEAM_ROLE_IDS` bleiben nur für ältere Konfigurationen beziehungsweise zusätzliche Rollen erhalten.
 
 ## Kanäle aus deiner aktuellen Zuordnung
 
-Die neuen Kanal-IDs sind in `.env.example` hinterlegt. Nicht gelieferte IDs (insbesondere Rollen, Token, Client-ID, Guild-ID, Teamliste, Einsatzkanal und Leitungskategorie) sind absichtlich leer.
+Die 20 Teamrollen und die sieben Zusatzrollen aus der aktuellen Rollenliste sind in `.env.example` eingetragen. Nicht gelieferte Kanal-IDs und optionale Rollenfelder bleiben leer; der Bot-Token ist aus Sicherheitsgründen immer leer.
 
 ## Speicherung
 
@@ -45,3 +55,5 @@ Slash-Commands werden beim Start aus den Modulen registriert. Ist `GUILD_ID` ges
 ## Prüfung
 
 `npm run check` prüft die JavaScript-Syntax und die grundlegende Exportstruktur aller Module. Ein echter Gateway-, Rollen- und Berechtigungstest benötigt die Pakete und einen gültigen Token in der Hosting-Umgebung.
+
+Zusatzrollen: `RESIDENT_ROLE_ID` wird bei neuen Mitgliedern automatisch vergeben, `HIGH_TEAM_ROLE_ID` erhält Zugriff auf HighTeam-Tickets, `ON_DUTY_ROLE_ID` wird beim Ein- und Ausstempeln automatisch gesetzt beziehungsweise entfernt. Die drei Team-Warnrollen werden bei `/teamupdate` passend zur Zahl der Verwarnungen aktualisiert. `/teamupdate` lässt sich ausschließlich mit `SERVER_TEAM_ROLE_ID` ausführen.

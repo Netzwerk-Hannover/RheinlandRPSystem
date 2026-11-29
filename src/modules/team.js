@@ -1,24 +1,36 @@
 import { SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import { env, list } from '../core/config.js';
+import { env, teamHierarchyEntries, teamRoleIds } from '../core/config.js';
 import { attachAsset, brandedEmbed, sendPanel } from '../core/brand.js';
-import { isTeam } from '../core/permissions.js';
 
 async function buildTeamEmbed(guild) {
-  const hierarchy = list('TEAM_HIERARCHY_ROLE_IDS');
-  const roleOrder = hierarchy.length ? hierarchy : list('TEAM_ROLE_IDS');
-  if (!roleOrder.length) return brandedEmbed('Rheinland Netzwerk • Teamliste', 'TEAM_HIERARCHY_ROLE_IDS ist noch nicht konfiguriert.');
-  const members = await guild.members.fetch();
-  const buckets = new Map(roleOrder.map((id) => [id, []]));
-  for (const member of members.values()) {
-    const highest = roleOrder.find((roleId) => member.roles.cache.has(roleId));
-    if (highest) buckets.get(highest).push(member);
+  const hierarchy = teamHierarchyEntries();
+  if (!hierarchy.length) {
+    return brandedEmbed('Rheinland Netzwerk • Teamliste', 'Trage die Discord-Rollen-IDs der Teamränge in der .env ein (TEAM_ROLE_*_ID).');
   }
-  const fields = roleOrder.map((roleId) => {
-    const role = guild.roles.cache.get(roleId);
-    const names = buckets.get(roleId).sort((a, b) => a.displayName.localeCompare(b.displayName, 'de')).map((member) => `• ${member}`).join('\n');
-    return { name: role?.name ?? `Rolle ${roleId}`, value: names || 'Derzeit niemand eingetragen.', inline: false };
+
+  const members = await guild.members.fetch();
+  const buckets = new Map(hierarchy.map(({ roleId }) => [roleId, []]));
+
+  for (const member of members.values()) {
+    // Eine Person wird ausschließlich unter ihrem höchsten Teamrang aufgeführt.
+    const highest = hierarchy.find(({ roleId }) => member.roles.cache.has(roleId));
+    if (highest) buckets.get(highest.roleId).push(member);
+  }
+
+  const fields = hierarchy.map(({ roleId, label }) => {
+    const names = buckets.get(roleId)
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'de'))
+      .map((member) => `• ${member}`)
+      .join('\n');
+    const value = names || 'Derzeit niemand eingetragen.';
+    return { name: label, value: value.length > 1024 ? `${value.slice(0, 1000)}\n… weitere Mitglieder` : value, inline: false };
   });
-  return brandedEmbed('Rheinland Netzwerk • Teamliste', `Aktuelle Teamübersicht\n${env('TEAM_MEETING_TEXT', 'Teambesprechung jeden Freitag um 18:00 Uhr.')}`, { fields });
+
+  return brandedEmbed(
+    'Rheinland Netzwerk • Teamliste',
+    `Aktuelle Teamübersicht\n${env('TEAM_MEETING_TEXT', 'Teambesprechung jeden Freitag um 18:00 Uhr.')}`,
+    { fields },
+  );
 }
 
 async function refreshPanel(ctx) {
@@ -46,7 +58,7 @@ export default {
     return true;
   },
   async onMemberUpdate(oldMember, newMember, ctx) {
-    const roleIds = list('TEAM_HIERARCHY_ROLE_IDS').length ? list('TEAM_HIERARCHY_ROLE_IDS') : list('TEAM_ROLE_IDS');
+    const roleIds = teamRoleIds();
     const changed = roleIds.some((id) => oldMember.roles.cache.has(id) !== newMember.roles.cache.has(id));
     if (changed) await refreshPanel(ctx);
   },

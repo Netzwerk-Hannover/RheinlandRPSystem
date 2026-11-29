@@ -1,5 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, SlashCommandBuilder } from 'discord.js';
-import { bool, int } from '../core/config.js';
+import { bool, env, int } from '../core/config.js';
 import { brandedEmbed, sendLog, sendPanel } from '../core/brand.js';
 import { isTeam, requireStaff } from '../core/permissions.js';
 
@@ -11,10 +11,21 @@ const shiftButtons = () => new ActionRowBuilder().addComponents(
   new ButtonBuilder().setCustomId('shift:in').setLabel('Einstempeln').setStyle(ButtonStyle.Success),
   new ButtonBuilder().setCustomId('shift:out').setLabel('Ausstempeln').setStyle(ButtonStyle.Secondary),
 );
+async function updateDutyRole(userId, guildId, ctx, enabled) {
+  const roleId = env('ON_DUTY_ROLE_ID');
+  if (!roleId) return;
+  const guild = ctx.client.guilds.cache.get(guildId) ?? await ctx.client.guilds.fetch(guildId).catch(() => null);
+  const member = guild ? await guild.members.fetch(userId).catch(() => null) : null;
+  if (!member) return;
+  if (enabled && !member.roles.cache.has(roleId)) await member.roles.add(roleId, 'Rheinland Netzwerk: Schicht begonnen');
+  if (!enabled && member.roles.cache.has(roleId)) await member.roles.remove(roleId, 'Rheinland Netzwerk: Schicht beendet');
+}
 async function clockIn(userId, guildId, ctx) {
   const existing = ctx.db.get('activeShifts', userId);
   if (existing) return { ok: false, message: `Du bist bereits seit <t:${Math.floor(existing.startedAt / 1000)}:R> eingestempelt.` };
   await ctx.db.set('activeShifts', userId, { startedAt: Date.now(), guildId });
+  try { await updateDutyRole(userId, guildId, ctx, true); }
+  catch (error) { ctx.logger.warn(`[SHIFT] Rolle "Im Dienst" konnte ${userId} nicht vergeben werden: ${error.message}`); }
   return { ok: true, message: 'Du bist jetzt eingestempelt. Danke für deinen Dienst!' };
 }
 async function clockOut(userId, ctx) {
@@ -22,6 +33,8 @@ async function clockOut(userId, ctx) {
   if (!shift) return { ok: false, message: 'Du bist aktuell nicht eingestempelt.' };
   const duration = Date.now() - shift.startedAt;
   await ctx.db.delete('activeShifts', userId);
+  try { await updateDutyRole(userId, shift.guildId, ctx, false); }
+  catch (error) { ctx.logger.warn(`[SHIFT] Rolle "Im Dienst" konnte ${userId} nicht entfernt werden: ${error.message}`); }
   const totals = ctx.db.get('shiftTotals', userId, { totalMs: 0, shifts: 0 });
   totals.totalMs += duration; totals.shifts += 1;
   await ctx.db.set('shiftTotals', userId, totals);
@@ -49,6 +62,8 @@ export default {
       for (const [userId, shift] of ctx.db.all('activeShifts')) {
         if (Date.now() - shift.startedAt < max) continue;
         await ctx.db.delete('activeShifts', userId);
+        try { await updateDutyRole(userId, shift.guildId, ctx, false); }
+        catch (error) { ctx.logger.warn(`[SHIFT] Rolle "Im Dienst" konnte ${userId} beim automatischen Ausstempeln nicht entfernt werden: ${error.message}`); }
         const totals = ctx.db.get('shiftTotals', userId, { totalMs: 0, shifts: 0 });
         totals.totalMs += max; totals.shifts += 1;
         await ctx.db.set('shiftTotals', userId, totals);

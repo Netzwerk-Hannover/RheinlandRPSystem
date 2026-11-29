@@ -1,32 +1,28 @@
-import { list } from '../core/config.js';
+import { env, list } from '../core/config.js';
+import { sendLog } from '../core/brand.js';
 
 export default {
   name: 'autorole',
-
   async onMemberAdd(member, ctx) {
-    const roleIds = [...new Set(list('AUTOROLE_IDS'))];
-    if (roleIds.length === 0) return;
+    const roleIds = [...new Set([...list('AUTOROLE_IDS'), env('RESIDENT_ROLE_ID')].filter(Boolean))];
+    if (!roleIds.length) return;
 
-    for (const roleId of roleIds) {
-      if (!/^\d{15,22}$/.test(roleId)) {
-        ctx.logger.warn(`[AUTOROLE] Ungültige Rollen-ID in AUTOROLE_IDS: ${roleId}`);
-        continue;
-      }
+    const results = await Promise.allSettled(roleIds.map(async (roleId) => {
+      if (!/^\d{15,22}$/.test(roleId)) throw new Error(`Ungültige Rollen-ID: ${roleId}`);
+      const role = await member.guild.roles.fetch(roleId);
+      if (!role) throw new Error(`Rolle ${roleId} wurde auf dem Server nicht gefunden.`);
+      if (member.roles.cache.has(roleId)) return role.name;
+      await member.roles.add(role, 'Rheinland Netzwerk Autorolle');
+      ctx.logger.info(`[AUTOROLE] Rolle "${role.name}" an ${member.user.tag} vergeben.`);
+      return role.name;
+    }));
 
-      const role = await member.guild.roles.fetch(roleId).catch(() => null);
-      if (!role) {
-        ctx.logger.warn(`[AUTOROLE] Rolle ${roleId} wurde auf dem Server nicht gefunden.`);
-        continue;
-      }
-
-      if (member.roles.cache.has(roleId)) continue;
-
-      try {
-        await member.roles.add(role, 'Automatische Rollenvergabe beim Serverbeitritt');
-        ctx.logger.info(`[AUTOROLE] Rolle "${role.name}" an ${member.user.tag} vergeben.`);
-      } catch (error) {
-        ctx.logger.warn(`[AUTOROLE] Rolle "${role.name}" konnte ${member.user.tag} nicht zugewiesen werden: ${error.message}`);
-      }
+    const failed = results.filter((result) => result.status === 'rejected');
+    for (const result of failed) {
+      ctx.logger.warn(`[AUTOROLE] Rolle konnte ${member.user.tag} nicht zugewiesen werden: ${result.reason?.message ?? result.reason}`);
+    }
+    if (failed.length) {
+      await sendLog(ctx, 'SERVER_LOG_CHANNEL_ID', 'Autorollen nicht vollständig vergeben', `Mitglied: ${member}\nFehlgeschlagen: ${failed.length}/${roleIds.length}. Bitte Rollen-IDs, Bot-Rollenposition und die Berechtigung „Rollen verwalten“ prüfen.`);
     }
   },
 };

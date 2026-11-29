@@ -1,5 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ModalBuilder, PermissionFlagsBits, SlashCommandBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
-import { env, list, bool } from '../core/config.js';
+import { env, list, bool, teamRankRoleIdsForGroup } from '../core/config.js';
 import { attachAsset, brandedEmbed, sendLog, sendPanel } from '../core/brand.js';
 import { isStaff } from '../core/permissions.js';
 
@@ -58,7 +58,18 @@ function createTicketModal(type, user) {
 }
 
 function staffRoles(type) {
-  return [...new Set([...list('TICKET_STAFF_ROLE_IDS'), ...list(types[type].staff)])];
+  const defaultGroups = {
+    support: [...teamRankRoleIdsForGroup('support'), ...list('SUPPORT_TEAM_ROLE_IDS'), ...list('SUPPORT_ROLE_ID')],
+    highteam: [...teamRankRoleIdsForGroup('admin'), env('HIGH_TEAM_ROLE_ID')].filter(Boolean),
+    fraction: [...teamRankRoleIdsForGroup('faction'), ...list('FACTION_MANAGEMENT_ROLE_IDS')],
+    unban: teamRankRoleIdsForGroup('moderation'),
+    leadership: teamRankRoleIdsForGroup('management'),
+  };
+  return [...new Set([
+    ...list('TICKET_STAFF_ROLE_IDS'),
+    ...(defaultGroups[type] ?? []),
+    ...list(types[type].staff),
+  ])];
 }
 
 function isTicketStaff(member, type) {

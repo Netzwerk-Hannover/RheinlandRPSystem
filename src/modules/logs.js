@@ -1,6 +1,6 @@
 import { AuditLogEvent } from 'discord.js';
 import { sendLog } from '../core/brand.js';
-import { list } from '../core/config.js';
+import { teamRoleIds } from '../core/config.js';
 
 const safeContent = (message) => (message?.content ?? '[kein Textinhalt]').slice(0, 1200);
 
@@ -18,9 +18,9 @@ export default {
     const added = newMember.roles.cache.filter((role) => !oldMember.roles.cache.has(role.id)).map((role) => role.name);
     const removed = oldMember.roles.cache.filter((role) => !newMember.roles.cache.has(role.id)).map((role) => role.name);
     if (added.length || removed.length || oldMember.nickname !== newMember.nickname) {
-      const teamRoleIds = list('TEAM_ROLE_IDS');
-      const teamRoleChanged = [...newMember.roles.cache.keys()].some((id) => teamRoleIds.includes(id) && !oldMember.roles.cache.has(id))
-        || [...oldMember.roles.cache.keys()].some((id) => teamRoleIds.includes(id) && !newMember.roles.cache.has(id));
+      const configuredTeamRoleIds = teamRoleIds();
+      const teamRoleChanged = [...newMember.roles.cache.keys()].some((id) => configuredTeamRoleIds.includes(id) && !oldMember.roles.cache.has(id))
+        || [...oldMember.roles.cache.keys()].some((id) => configuredTeamRoleIds.includes(id) && !newMember.roles.cache.has(id));
       const target = teamRoleChanged ? 'TEAM_LOG_CHANNEL_ID' : 'DISCORD_LOG_CHANNEL_ID';
       await sendLog(ctx, target, teamRoleChanged ? 'Team-Rollenänderung' : 'Mitglieds-/Rollenänderung', `Mitglied: ${newMember}\nHinzugefügt: ${added.join(', ') || 'Keine'}\nEntfernt: ${removed.join(', ') || 'Keine'}\nNickname: ${oldMember.nickname ?? '—'} → ${newMember.nickname ?? '—'}`);
     }

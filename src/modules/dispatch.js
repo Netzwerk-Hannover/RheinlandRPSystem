@@ -1,7 +1,7 @@
 import { SlashCommandBuilder } from 'discord.js';
 import { env } from '../core/config.js';
 import { attachAsset, brandedEmbed, sendLog } from '../core/brand.js';
-import { requireStaff } from '../core/permissions.js';
+import { requireEventManagement } from '../core/permissions.js';
 
 const deptChoices = [
   { name: 'Polizei', value: 'police' }, { name: 'Feuerwehr', value: 'fire' }, { name: 'HARS', value: 'hars' },
@@ -22,7 +22,7 @@ export default {
       const listEmbed = brandedEmbed('Leitstelle • Aktive Einsätze', active.map(([id, v]) => `**${id}** · ${v.title}\nOrt: ${v.location}\nAbteilung: ${v.department}\nStatus: ${v.status}`).join('\n\n') || 'Keine aktiven Einsätze.');
       await i.reply(await attachAsset({ embeds: [listEmbed], ephemeral: true }, 'Leitstelle')); return;
     }
-    if (!await requireStaff(i)) return;
+    if (!await requireEventManagement(i)) return;
     if (sub === 'erstellen') {
       const title = i.options.getString('titel'); const location = i.options.getString('ort'); const department = i.options.getString('abteilung');
       const id = `RN-${Date.now().toString(36).toUpperCase()}`;

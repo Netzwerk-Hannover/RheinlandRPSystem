@@ -1,14 +1,14 @@
 import 'dotenv/config';
-import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import {
   ActivityType, Client, Events, GatewayIntentBits, Partials, Routes,
 } from 'discord.js';
-import { env, bool } from './src/core/config.js';
+import { env, bool, teamRoleConfigStatus } from './src/core/config.js';
 import { JsonStore } from './src/core/store.js';
 import { logger } from './src/core/logger.js';
 import { sendLog } from './src/core/brand.js';
+import { loadModules } from './src/core/module-loader.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const MODULE_DIR = path.join(ROOT, 'src', 'modules');
@@ -36,19 +36,12 @@ const client = new Client({
 
 const db = await new JsonStore().init();
 const ctx = { client, db, logger };
-const modules = [];
-
-for (const file of (await readdir(MODULE_DIR)).filter((name) => name.endsWith('.js')).sort()) {
-  try {
-    const imported = await import(pathToFileURL(path.join(MODULE_DIR, file)).href);
-    const module = imported.default;
-    if (!module?.name) throw new Error('Modul besitzt keinen Namen.');
-    modules.push(module);
-    logger.info(`[MODULE] ${module.name} geladen`);
-  } catch (error) {
-    logger.error(`[MODULE] ${file} konnte nicht geladen werden: ${error.stack ?? error.message}`);
-  }
+const modules = await loadModules(MODULE_DIR, logger);
+const teamRoleStatus = teamRoleConfigStatus();
+if (!teamRoleStatus.legacyConfigured && teamRoleStatus.configured < teamRoleStatus.total) {
+  logger.warn(`[ROLES] ${teamRoleStatus.configured}/${teamRoleStatus.total} Team-Rollen-IDs eingetragen. Nicht konfigurierte Ränge erscheinen nicht in der Teamliste.`);
 }
+for (const issue of teamRoleStatus.issues) logger.warn(`[ROLES] ${issue}`);
 
 const commandMap = new Map();
 const commandJson = [];
