@@ -137,12 +137,28 @@ async function registerCommands() {
   if (configuredClientId && configuredClientId !== client.application.id) {
     throw new Error('CLIENT_ID passt nicht zum Bot-Token. Bitte Anwendung und Token in der .env prüfen.');
   }
+
   const guildId = env('GUILD_ID');
-  const route = guildId
-    ? Routes.applicationGuildCommands(client.application.id, guildId)
-    : Routes.applicationCommands(client.application.id);
-  await client.rest.put(route, { body: commandJson });
-  logger.info(`[COMMANDS] ${commandJson.length} Slash-Commands ${guildId ? `für Guild ${guildId}` : 'global'} registriert`);
+  if (!guildId) {
+    throw new Error('GUILD_ID fehlt. Rheinland Netzwerk registriert Slash-Commands ausschließlich als Guild-Commands; eine globale Registrierung wird bewusst verhindert.');
+  }
+
+  // Früher global registrierte Commands bleiben unabhängig von der Guild-Registrierung bestehen.
+  // Deshalb werden alle globalen Commands dieser Anwendung ausdrücklich entfernt.
+  const globalRoute = Routes.applicationCommands(client.application.id);
+  const oldGlobalCommands = await client.rest.get(globalRoute);
+  if (Array.isArray(oldGlobalCommands) && oldGlobalCommands.length) {
+    await client.rest.put(globalRoute, { body: [] });
+    logger.info('[COMMANDS] ' + oldGlobalCommands.length + ' veraltete globale Slash-Commands entfernt: ' +
+      oldGlobalCommands.map((command) => '/' + command.name).join(', '));
+  } else {
+    logger.info('[COMMANDS] Keine alten globalen Slash-Commands vorhanden.');
+  }
+
+  // PUT ersetzt die komplette Guild-Command-Liste. Entfernte Befehle bleiben dadurch nicht zurück.
+  const guildRoute = Routes.applicationGuildCommands(client.application.id, guildId);
+  await client.rest.put(guildRoute, { body: commandJson });
+  logger.info('[COMMANDS] ' + commandJson.length + ' aktuelle Slash-Commands ausschließlich für Guild ' + guildId + ' registriert.');
 }
 
 async function applyAnimatedAvatar() {

@@ -7,7 +7,9 @@ async function buildTeamEmbed(guild) {
     return brandedEmbed('Rheinland Netzwerk • Teamliste', 'Trage die Discord-Rollen-IDs der Teamränge in der .env ein (TEAM_ROLE_*_ID).');
   }
 
-  const members = await guild.members.fetch();
+  // member-nametags lädt den vollständigen Bestand einmalig per REST-Pagination.
+  // Die periodische Teamliste liest danach nur noch den aktuellen Gateway-Cache.
+  const members = guild.members.cache;
   const buckets = new Map(hierarchy.map(({ roleId }) => [roleId, []]));
 
   for (const member of members.values()) {

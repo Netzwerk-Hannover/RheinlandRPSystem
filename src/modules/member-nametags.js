@@ -1,5 +1,6 @@
 import { PermissionFlagsBits } from 'discord.js';
 import { env } from '../core/config.js';
+import { fetchGuildMemberSnapshot } from '../core/member-fetch.js';
 
 const pendingNicknames = new Map();
 const activeReconciliations = new Set();
@@ -128,21 +129,23 @@ export default {
     }) : null;
     if (!guild) return;
 
-    const botMember = guild.members.me ?? await guild.members.fetch(ctx.client.user.id).catch(() => null);
-    if (!botMember?.permissions?.has(PermissionFlagsBits.ManageNicknames)) {
-      ctx.logger.warn('[NAMETAG] Die Bot-Rolle benötigt „Spitznamen verwalten“. Bestandsabgleich wird übersprungen.');
-      return;
-    }
-
-    const members = await guild.members.fetch().catch((error) => {
-      ctx.logger.error('[NAMETAG] Bestehende Mitglieder konnten nicht vollständig geladen werden: ' + error.message);
+    // Zuerst den gemeinsamen REST-Bestand laden, damit Teamliste und Nametags
+    // denselben Snapshot nutzen, auch wenn Spitznamen verwalten gerade fehlt.
+    const members = await fetchGuildMemberSnapshot(ctx, guild).catch((error) => {
+      ctx.logger.error('[NAMETAG] REST-Bestandsabgleich konnte nicht vollständig geladen werden: ' + error.message);
       return null;
     });
     if (!members) return;
 
+    const botMember = guild.members.me ?? await guild.members.fetch(ctx.client.user.id).catch(() => null);
+    if (!botMember?.permissions?.has(PermissionFlagsBits.ManageNicknames)) {
+      ctx.logger.warn('[NAMETAG] Die Bot-Rolle benötigt „Spitznamen verwalten“. Nametag-Änderungen werden übersprungen; die Teamliste kann den geladenen Mitgliederbestand weiterhin nutzen.');
+      return;
+    }
+
     let changed = 0;
     for (const member of members.values()) {
-      if (member.user.bot) continue;
+      if (member.user.bot || !guild.members.cache.has(member.id)) continue;
       const before = member.nickname;
       await reconcileMember(member, ctx, 'startup');
       const afterState = ctx.db.get('memberNameTags', member.id);
