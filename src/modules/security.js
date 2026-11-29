@@ -132,6 +132,10 @@ async function removeForeignApplications(guild, ctx) {
       if (!applicationId || applicationId === allowedApplicationId) continue;
 
       const reason = 'Rheinland Sicherheitsrichtlinie: nicht freigegebene Server-App';
+      const appBotId = integration.application?.bot?.id;
+      if (appBotId && appBotId !== ctx.client.user.id) {
+        await kickUser(guild, appBotId, reason, ctx, 'App-Bot');
+      }
       try {
         await integration.delete(reason);
       } catch (error) {
@@ -218,44 +222,60 @@ async function checkNuke(guild, type, target, ctx) {
 }
 
 async function triggerHoneypot(message, ctx) {
-  const key = message.guild.id + ':' + message.author.id;
+  const invokingUserId = message.interactionMetadata?.user?.id
+    ?? message.interaction?.user?.id
+    ?? message.author.id;
+  const key = message.guild.id + ':' + invokingUserId;
   if (honeypotProcessing.has(key)) {
     await message.delete().catch(() => null);
     return;
   }
   honeypotProcessing.add(key);
-  const reason = 'Rheinland Honeypot: Nachricht im gesperrten Honeypot-Kanal ' + message.channelId;
+  const reason = 'Rheinland Honeypot: Nachricht/App-Nutzung im gesperrten Kanal ' + message.channelId;
   let banned = false;
   try {
-    // A one-day message deletion is handled by Discord's ban endpoint, without a
-    // slow guild-wide history crawl that could stall the immediate permanent ban.
+    // When an app responds to a command, use Discord's interaction metadata to
+    // ban the person who invoked it, not just the app's bot account.
     try {
-      await message.guild.members.ban(message.author.id, {
+      await message.guild.members.ban(invokingUserId, {
         reason,
         deleteMessageSeconds: 86400,
       });
       banned = true;
     } catch (error) {
-      ctx.logger.error('[HONEYPOT] Permanenter Ban fehlgeschlagen für ' + message.author.id + ': ' + error.message);
+      ctx.logger.error('[HONEYPOT] Permanenter Ban fehlgeschlagen für ' + invokingUserId + ': ' + error.message);
     }
 
     if (message.author.bot) {
-      // Removing the foreign integration also attempts to remove its installer.
       await removeForeignApplications(message.guild, ctx);
-    } else {
+      if (message.author.id !== ctx.client.user.id && message.author.id !== invokingUserId) {
+        await message.guild.members.ban(message.author.id, {
+          reason: reason + ' (nicht freigegebene App)',
+          deleteMessageSeconds: 86400,
+        }).catch((error) =>
+          ctx.logger.warn('[HONEYPOT] App-Bot ' + message.author.id + ' konnte nicht zusätzlich gebannt werden: ' + error.message));
+      }
+    }
+
+    const actor = invokingUserId === message.author.id
+      ? message.author
+      : await ctx.client.users.fetch(invokingUserId).catch(() => null);
+    if (actor && !actor.bot) {
       const dmText = banned
-        ? 'Du wurdest dauerhaft vom Discord-Server Rheinland Netzwerk ausgeschlossen. Grund: Du hast im Honeypot-Schutzkanal geschrieben.'
+        ? 'Du wurdest dauerhaft vom Discord-Server Rheinland Netzwerk ausgeschlossen. Grund: Du hast eine Nachricht oder App im Honeypot-Schutzkanal ausgelöst.'
         : 'Der Honeypot-Schutz von Rheinland Netzwerk wurde ausgelöst. Der automatische permanente Bann konnte wegen fehlender Bot-Rechte nicht gesetzt werden.';
-      await message.author.send({ content: dmText }).catch((error) =>
-        ctx.logger.warn('[HONEYPOT] DM an ' + message.author.id + ' fehlgeschlagen: ' + error.message));
+      await actor.send({ content: dmText }).catch((error) =>
+        ctx.logger.warn('[HONEYPOT] DM an ' + invokingUserId + ' fehlgeschlagen: ' + error.message));
     }
 
     await sendLog(
       ctx,
       'SERVER_LOG_CHANNEL_ID',
       banned ? 'Honeypot ausgelöst • permanenter Bann' : 'Honeypot ausgelöst • Bann fehlgeschlagen',
-      'Mitglied/App: ' + message.author.tag + ' (' + message.author.id + ')\nKanal: <#' + message.channelId +
-      '>\nPermanenter Bann: ' + (banned ? 'erfolgreich' : 'fehlgeschlagen') +
+      'Auslösender Nutzer: ' + invokingUserId +
+      '\nNachrichten-/App-Autor: ' + message.author.tag + ' (' + message.author.id + ')' +
+      '\nKanal: <#' + message.channelId + '>' +
+      '\nPermanenter Bann: ' + (banned ? 'erfolgreich' : 'fehlgeschlagen') +
       '\nNachrichten der letzten 24 Stunden: ' + (banned ? 'durch Discord-Löschoption angefordert' : 'nicht gelöscht'),
     );
   } finally {
