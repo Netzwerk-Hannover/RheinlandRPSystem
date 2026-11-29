@@ -169,6 +169,12 @@ export function toComponentsV2MessageEdit(message) {
     }, { attachments });
   }
 
+  // Explicitly clear classic message fields while enabling Components V2.
+  // discord.js otherwise may serialize its default empty content value on edit,
+  // which Discord rejects together with IS_COMPONENTS_V2.
+  payload.content = null;
+  payload.embeds = [];
+
   if (attachments.length) {
     payload.attachments = attachments.map((attachment) => ({
       id: attachment.id,
