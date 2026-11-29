@@ -9,7 +9,32 @@ export default {
     if (!channelId) return;
     const channel = await ctx.client.channels.fetch(channelId).catch(() => null);
     if (!channel?.isTextBased()) return;
-    const description = "Hey {user}, danke, dass du zu uns gefunden hast. Wir sind Rheinland Netzwerk, ein deutscher Mid-Hardcore-Roleplay-Server auf Roblox (Notruf Hamburg).\n\n> **Schritt-für-Schritt-Anleitung, um dich einzufinden**\n>\n> Gehe zur Verifizierung und verifiziere dich:\n> <#1570163281786839071>\n>\n> Als Nächstes gehe zum Discord-Regelwerk und lies es aufmerksam:\n> <#1570164000426295436>\n>\n> Zuletzt kannst du dir den Discord in Ruhe anschauen und Hallo sagen:\n> <#1570167414107414528>\n\nViel Spaß und hoffentlich ein gutes Roleplay!\n\nDein *Rheinland Netzwerk Support-Team*"
+
+    // Channel IDs come from .env so the welcome text always points to the
+    // channels configured for the current Rheinland Netzwerk server.
+    const verifyChannelId = env('VERIFY_CHANNEL_ID', '1572615492668104910');
+    const rulesChannelId = env('RULES_DISCORD_CHANNEL_ID', '1572615493171281962');
+    const introChannelId = env('INTRO_CHANNEL_ID', '1572615493171281967');
+
+    const description = [
+      'Hey {user}, schön, dass du zu uns gefunden hast!',
+      '',
+      'Wir sind Rheinland Netzwerk, ein deutscher Mid-Hardcore-Roleplay-Server auf Roblox (Notruf Hamburg).',
+      '',
+      '## So startest du bei uns',
+      '**1. Verifiziere dich**',
+      'Gehe zuerst in den Verifizierungskanal und schließe die Verifizierung ab: <#' + verifyChannelId + '>',
+      '',
+      '**2. Lies das Discord-Regelwerk**',
+      'Bitte lies dir unsere Regeln aufmerksam durch, damit du weißt, worauf es bei uns ankommt: <#' + rulesChannelId + '>',
+      '',
+      '**3. Lerne die Community kennen**',
+      'Schau dich in Ruhe um und stelle dich gerne vor: <#' + introChannelId + '>',
+      '',
+      'Wir wünschen dir viel Spaß bei Rheinland Netzwerk und eine tolle Roleplay-Zeit!',
+      '',
+      'Dein **Rheinland Netzwerk Support-Team**',
+    ].join('\n')
       .replaceAll('{user}', `<@${member.id}>`)
       .replaceAll('{username}', member.user.username);
 
@@ -32,14 +57,27 @@ export default {
       allowedMentions: { users: [member.id] },
     }));
   },
+
   async onMemberRemove(member, ctx) {
     const channelId = env('LEAVE_CHANNEL_ID');
     if (!channelId) return;
     const channel = await ctx.client.channels.fetch(channelId).catch(() => null);
     if (!channel?.isTextBased()) return;
-    const description = env('LEAVE_MESSAGE', '{username} hat Rheinland Netzwerk verlassen.')
-      .replaceAll('{username}', member.user?.username ?? member.displayName ?? 'Ein Mitglied');
-    const embed = brandedEmbed('Mitglied ausgetreten', description, {
+
+    const username = member.user?.username ?? member.displayName ?? 'Ein Mitglied';
+    const description = [
+      '**{username}** hat Rheinland Netzwerk verlassen.',
+      '',
+      'Wir bedanken uns für die gemeinsame Zeit, die Gespräche und die vielen gemeinsamen Roleplay-Momente.',
+      '',
+      'Schade, dass du gehst. Wir wünschen dir für deinen weiteren Weg alles Gute und hoffen, dass du vielleicht irgendwann wieder bei uns vorbeischaust.',
+      '',
+      '**Du bist bei Rheinland Netzwerk jederzeit wieder willkommen.**',
+      '',
+      '-# Discord-ID: ' + member.id,
+    ].join('\n').replaceAll('{username}', username);
+
+    const embed = brandedEmbed('Mitglied hat Rheinland Netzwerk verlassen', description, {
       thumbnail: member.user?.displayAvatarURL?.({ size: 256 }),
     });
     let files = [];
@@ -50,6 +88,12 @@ export default {
     } catch {
       ctx.logger.warn('[WELCOME] assets/Verlassen.png fehlt. Austrittsnachricht wird ohne Hauptbild gesendet.');
     }
-    await channel.send(toComponentsV2Payload({ embeds: [embed], files }));
+
+    await channel.send(toComponentsV2Payload({
+      content: `<@${member.id}>`,
+      embeds: [embed],
+      files,
+      allowedMentions: { users: [member.id] },
+    }));
   },
 };
