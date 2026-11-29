@@ -113,7 +113,7 @@ async function replyError(interaction, ctx, message) {
   await finishTeamAction(interaction, ctx, 'Teamaktion fehlgeschlagen', description);
 }
 
-async function validateTeamRoleasync function validateTeamRole(interaction, role, botMember) {
+async function validateTeamRole(interaction, role, botMember) {
   const configured = teamHierarchyRoleIds();
   if (!configured.includes(role.id)) return 'Die ausgewählte Rolle ist nicht als Teamrang in der Konfiguration hinterlegt.';
   if (!roleCanBeManaged(role, botMember)) return 'Die Rolle kann nicht verwaltet werden. Prüfe Rollen verwalten und die Position der Bot-Rolle.';
