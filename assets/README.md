@@ -12,7 +12,7 @@ Lege die PNG-Dateien direkt in diesen Ordner. Die Dateinamen müssen exakt so ge
 ## Begrüßung
 - `Willkommen.png` – Willkommensnachricht; Profilbild des neuen Mitglieds erscheint zusätzlich als Thumbnail.
 - `Verlassen.png` – Nachricht beim Austritt; Profilbild erscheint als Thumbnail.
-- `Boot.png` – Server-Boost; Profilbild des Boosters erscheint als Thumbnail.
+- `Boost.png` – Server-Boost; Profilbild des Boosters erscheint als Thumbnail.
 
 ## Server und Sicherheit
 - `Verify.png` – Verifizierungs-Panel.
