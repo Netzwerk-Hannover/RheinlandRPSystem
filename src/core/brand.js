@@ -4,6 +4,21 @@ import { env } from './config.js';
 
 const missingAssets = new Set();
 
+// Discord embeds inherit no color unless the color property is explicitly present.
+// Strip it from every outgoing embed, including embeds created directly by modules.
+function withoutEmbedColors(payload) {
+  if (!payload || !Array.isArray(payload.embeds)) return payload;
+  return {
+    ...payload,
+    embeds: payload.embeds.map((embed) => {
+      const data = embed?.toJSON?.() ?? embed;
+      if (!data || typeof data !== 'object') return data;
+      const { color, ...cleanEmbed } = data;
+      return cleanEmbed;
+    }),
+  };
+}
+
 const assetRules = [
   [/ticket/i, 'Ticket.png'],
   [/verifizierung|sicherheitsprüfung/i, 'Verify.png'],
@@ -118,6 +133,7 @@ export async function sendPanel(ctx, key, channelEnv, payload) {
 
     const titleBeforeAsset = payload.embeds?.[0]?.toJSON?.()?.title ?? payload.embeds?.[0]?.title ?? null;
     payload = await attachAsset(payload, titleBeforeAsset, channelEnv);
+    payload = withoutEmbedColors(payload);
     const embedData = payload.embeds?.[0]?.toJSON?.() ?? payload.embeds?.[0] ?? null;
     const panelTitle = embedData?.title ?? null;
 
@@ -160,6 +176,7 @@ export async function sendPanel(ctx, key, channelEnv, payload) {
 }
 
 export async function safeReply(interaction, payload) {
+  payload = withoutEmbedColors(payload);
   try {
     if (interaction.deferred || interaction.replied) return await interaction.followUp(payload);
     return await interaction.reply(payload);
