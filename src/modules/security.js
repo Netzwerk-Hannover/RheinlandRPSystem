@@ -362,9 +362,11 @@ async function triggerHoneypot(message, ctx) {
 
     await updateHoneypotNotice(message.guild, ctx);
 
-    const actor = invokingUserId === message.author.id
-      ? message.author
-      : await ctx.client.users.fetch(invokingUserId).catch(() => null);
+    const actor = !invokingUserId
+      ? null
+      : invokingUserId === message.author.id
+        ? message.author
+        : await ctx.client.users.fetch(invokingUserId).catch(() => null);
     if (actor && !actor.bot) {
       await actor.send({
         content: 'Du wurdest dauerhaft vom Discord-Server und von den durch das Rheinland-Schutzsystem verwalteten Projekten ausgeschlossen. Grund: Nutzung des Honeypot-Schutzkanals. Discord wurde angewiesen, deine Nachrichten der letzten 24 Stunden in diesen Servern zu löschen.',
