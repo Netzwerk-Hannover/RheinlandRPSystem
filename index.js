@@ -186,7 +186,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await interaction.reply({ content: 'Diese Anwendung ist auf Rheinland Netzwerk nicht freigegeben.', ephemeral: true }).catch(() => null);
         return;
       }
-      if (!interaction.guildId || interaction.guildId !== configuredGuildId || (allowedChannelId && interaction.channelId !== allowedChannelId)) {
+      const isTicketClosureCommand = interaction.commandName === 'schliessungsanfrage' && ctx.db.all('tickets').some(([, ticket]) => ticket.channelId === interaction.channelId && ticket.status === 'open');
+      if (!interaction.guildId || interaction.guildId !== configuredGuildId || (allowedChannelId && interaction.channelId !== allowedChannelId && !isTicketClosureCommand)) {
         const reason = allowedChannelId
           ? 'Befehle sind ausschließlich in <#' + allowedChannelId + '> auf diesem Server erlaubt.'
           : 'Befehle sind ausschließlich auf dem konfigurierten Rheinland-Netzwerk-Server erlaubt.';
