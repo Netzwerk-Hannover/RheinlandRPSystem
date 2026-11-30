@@ -64,7 +64,7 @@ export default {
         return true;
       }
       try {
-        await i.user.send('**Rheinland Netzwerk • Fraktion beantragen**\nIch stelle dir nacheinander fünf Fragen. Antworte bitte jeweils direkt auf diese DM.\n\n**1/5:** Wie soll deine Fraktion heißen?');
+        await i.user.send(await attachAsset({ embeds: [brandedEmbed('Fraktion beantragen', 'Ich stelle dir nacheinander fünf Fragen. Antworte bitte jeweils direkt auf diese DM.\n\n**1/5:** Wie soll deine Fraktion heißen?')] }, 'Fraktionsbewerbung'));
         await ctx.db.set('fractionFlows', i.user.id, { step: 0, answers: [], startedAt: Date.now() });
         await i.reply({ content: 'Ich habe dir den Fraktions-Fragebogen per DM geschickt. Beantworte dort die Fragen nacheinander.', ephemeral: true });
       } catch {
