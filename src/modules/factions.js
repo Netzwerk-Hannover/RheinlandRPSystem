@@ -47,7 +47,7 @@ export default {
     if (i.commandName === 'fraktion-beantragen') {
       if (ctx.db.get('fractionFlows', i.user.id)) { await i.reply({ content: 'Du hast bereits eine laufende Fraktionsbeantragung per DM. Beantworte zuerst die offenen Fragen.', ephemeral: true }); return; }
       try {
-        await i.user.send('**Rheinland Netzwerk • Fraktion beantragen**\nIch stelle dir nacheinander fünf Fragen. Antworte bitte jeweils direkt auf diese DM.\n\n**1/5:** Wie soll deine Fraktion heißen?');
+        await i.user.send(await attachAsset({ embeds: [brandedEmbed('Fraktion beantragen', 'Ich stelle dir nacheinander fünf Fragen. Antworte bitte jeweils direkt auf diese DM.\n\n**1/5:** Wie soll deine Fraktion heißen?')] }, 'Fraktionsbewerbung'));
         await ctx.db.set('fractionFlows', i.user.id, { step: 0, answers: [], startedAt: Date.now() });
         await i.reply({ content: 'Ich habe dir eine DM mit dem Fraktions-Fragebogen geschickt.', ephemeral: true });
       } catch { await i.reply({ content: 'Ich konnte dir keine DM senden. Aktiviere Direktnachrichten vom Server und starte erneut.', ephemeral: true }); }
@@ -144,7 +144,7 @@ export default {
     const flow = ctx.db.get('fractionFlows', message.author.id);
     if (!flow) return;
     const answer = [message.content?.trim(), ...message.attachments.map((file) => file.url)].filter(Boolean).join('\n').slice(0, 1500);
-    if (!answer) { await message.reply('Bitte sende eine Textantwort oder einen Anhang.'); return; }
+    if (!answer) { await message.reply(await attachAsset({ embeds: [brandedEmbed('Antwort fehlt', 'Bitte sende eine Textantwort oder einen Anhang, damit der Fragebogen fortgesetzt werden kann.')] }, 'Fraktionsbewerbung')); return; }
     flow.answers.push(answer);
     flow.step += 1;
     const questions = [
@@ -156,7 +156,7 @@ export default {
     ];
     if (flow.step < questions.length) {
       await ctx.db.set('fractionFlows', message.author.id, flow);
-      await message.reply(`**${flow.step + 1}/${questions.length}:** ${questions[flow.step]}`);
+      await message.reply(await attachAsset({ embeds: [brandedEmbed('Fraktionsantrag • Schritt ' + (flow.step + 1) + '/' + questions.length, questions[flow.step])] }, 'Fraktionsbewerbung'));
       return;
     }
     const payload = { userId: message.author.id, name: flow.answers[0], leader: flow.answers[1], concept: flow.answers[2], members: flow.answers[3], activity: flow.answers[4], createdAt: Date.now(), status: 'open' };
@@ -176,6 +176,6 @@ export default {
       const applicationEmbed = brandedEmbed('Neue Fraktionsbeantragung', `Antragsteller: <@${message.author.id}>\nFraktion: ${payload.name}\nLeitung: ${payload.leader}\nKonzept: ${payload.concept}\nMitglieder: ${payload.members}\nAktivität: ${payload.activity}`);
       await channel.send(await attachAsset({ embeds: [applicationEmbed], components: [row], allowedMentions: { parse: [] } }, 'Fraktionsbewerbung'));
     }
-    await message.reply('Dein Fraktionsantrag wurde vollständig übermittelt. Die Projektleitung erhält ihn im Bewerbungs-Log und meldet sich per DM.');
+    await message.reply(await attachAsset({ embeds: [brandedEmbed('Fraktionsantrag übermittelt', 'Dein Fraktionsantrag wurde vollständig übermittelt. Die Projektleitung erhält ihn im Bewerbungs-Log und meldet sich per Direktnachricht bei dir.')] }, 'Fraktionsbewerbung'));
   },
 };
