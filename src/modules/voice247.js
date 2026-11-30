@@ -64,11 +64,18 @@ export default {
       return connection;
     };
 
-    try {
-      await connect();
-      ctx.logger.info(`[VOICE] 24/7-Raum verbunden: ${channel.name}`);
-    } catch (error) {
-      ctx.logger.error(`[VOICE] Verbindung fehlgeschlagen: ${error.message}`);
+    let connected = false;
+    for (let attempt = 1; attempt <= 6 && !ctx.shuttingDown; attempt += 1) {
+      try {
+        await connect();
+        connected = true;
+        ctx.logger.info(`[VOICE] 24/7-Raum verbunden: ${channel.name}`);
+        break;
+      } catch (error) {
+        ctx.logger.warn(`[VOICE] Erstverbindung ${attempt}/6 fehlgeschlagen: ${error.message}`);
+        if (attempt < 6) await delay(Math.min(attempt * 5000, 30000));
+      }
     }
+    if (!connected) ctx.logger.error('[VOICE] 24/7-Verbindung nach 6 Versuchen nicht hergestellt. Prüfe Voice-Berechtigungen und den Kanal in der Hosting-Konsole.');
   },
 };
