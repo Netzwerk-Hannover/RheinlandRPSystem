@@ -434,6 +434,10 @@ async function inspectMemberIdentity(member, ctx) {
   if (quarantineRoleId) {
     await member.roles.add(quarantineRoleId, 'Rheinland Sicherheit: möglicher Identitätsmissbrauch').catch((error) =>
       ctx.logger.warn('[IDENTITÄTSSCHUTZ] Quarantäne für ' + member.id + ' fehlgeschlagen: ' + error.message));
+  } else if (bool('IMPERSONATION_TIMEOUT_ENABLED', true)) {
+    await member.timeout(int('IMPERSONATION_TIMEOUT_MINUTES', 10, 1, 1440) * 60_000,
+      'Rheinland Sicherheit: möglicher Identitätsmissbrauch').catch((error) =>
+      ctx.logger.warn('[IDENTITÄTSSCHUTZ] Timeout für ' + member.id + ' fehlgeschlagen: ' + error.message));
   }
   await sendLog(ctx, 'MOD_LOG_CHANNEL_ID', 'Möglicher Identitätsmissbrauch',
     'Mitglied: <@' + member.id + '> (' + member.user.tag + ')\nAnzeigename: ' + member.displayName
