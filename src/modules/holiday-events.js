@@ -96,7 +96,7 @@ function scheduleFor(kind, year) {
 function nextSchedule(kind, now = new Date()) {
   const year = localParts(now).year;
   const thisYear = scheduleFor(kind, year);
-  return thisYear.start > now ? thisYear : scheduleFor(kind, year + 1);
+  return thisYear.eventStart > now ? thisYear : scheduleFor(kind, year + 1);
 }
 
 function markerFor(kind, year) {
