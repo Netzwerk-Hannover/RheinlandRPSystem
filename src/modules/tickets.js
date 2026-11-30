@@ -1,5 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ModalBuilder, PermissionFlagsBits, SlashCommandBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
-import { env, list, bool, teamRankRoleIdsForGroup } from '../core/config.js';
+import { env, list, bool, int, teamRankRoleIdsForGroup } from '../core/config.js';
 import { attachAsset, brandedEmbed, sendLog, sendPanel } from '../core/brand.js';
 import { isStaff } from '../core/permissions.js';
 import { applicationEmojiText } from '../core/emojis.js';
@@ -26,11 +26,56 @@ const panelRow = () => new ActionRowBuilder().addComponents(
       { label: 'Leitung', value: 'leadership', description: 'Anliegen an Owner und Co-Owner' },
     ),
 );
-const ticketButtons = () => new ActionRowBuilder().addComponents(
-  new ButtonBuilder().setCustomId('ticket:claim').setLabel('Ticket übernehmen').setStyle(ButtonStyle.Primary),
+const ticketButtons = (handlerId = null) => new ActionRowBuilder().addComponents(
+  new ButtonBuilder().setCustomId('ticket:claim').setLabel(handlerId ? 'Ticket bereits übernommen' : 'Ticket übernehmen').setStyle(ButtonStyle.Primary).setDisabled(Boolean(handlerId)),
   new ButtonBuilder().setCustomId('ticket:close-request').setLabel('Schließungsanfrage').setStyle(ButtonStyle.Secondary),
   new ButtonBuilder().setCustomId('ticket:close').setLabel('Ticket schließen').setStyle(ButtonStyle.Danger),
 );
+
+const reopenButtonRow = () => new ActionRowBuilder().addComponents(
+  new ButtonBuilder().setCustomId('ticket:reopen').setLabel('Ticket wieder öffnen').setStyle(ButtonStyle.Success),
+);
+
+function scheduleTicketDeletion(ctx, channel, reason) {
+  ctx.ticketDeletionTimers ??= new Map();
+  const existing = ctx.ticketDeletionTimers.get(channel.id);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(async () => {
+    ctx.ticketDeletionTimers.delete(channel.id);
+    await channel.delete(reason).catch((error) => ctx.logger.warn('[TICKETS] Ticket ' + channel.id + ' konnte nicht automatisch gelöscht werden: ' + error.message));
+  }, 30_000);
+  timer.unref?.();
+  ctx.ticketDeletionTimers.set(channel.id, timer);
+}
+
+function findTicketByChannel(ctx, channelId) {
+  return ctx.db.all('tickets').find(([, value]) => value.channelId === channelId) ?? [];
+}
+
+async function checkTicketInactivity(ctx) {
+  if (ctx.ticketInactivityRunning) return;
+  ctx.ticketInactivityRunning = true;
+  try {
+    const now = Date.now();
+    const threshold = int('TICKET_INACTIVITY_HOURS', 24, 1, 168) * 60 * 60 * 1000;
+    const cooldown = int('TICKET_REMINDER_COOLDOWN_HOURS', 24, 1, 168) * 60 * 60 * 1000;
+    for (const [ownerId, entry] of ctx.db.all('tickets')) {
+      if (entry.status !== 'open') continue;
+      const lastActivity = Number(entry.lastActivityAt ?? entry.openedAt ?? now);
+      if (!Number.isFinite(lastActivity) || now - lastActivity < threshold) continue;
+      if (entry.lastInactivityReminderAt && now - entry.lastInactivityReminderAt < cooldown) continue;
+      const channel = await ctx.client.channels.fetch(entry.channelId).catch(() => null);
+      if (!channel?.isTextBased?.()) continue;
+      await channel.send(await attachAsset({
+        embeds: [brandedEmbed('Ticket wartet auf Rückmeldung', 'In diesem Ticket gab es seit längerer Zeit keine neue Nachricht. Bitte gib kurz Bescheid, ob du noch Unterstützung benötigst oder ob das Anliegen erledigt ist.')],
+      }, 'Ticket')).catch((error) => ctx.logger.warn('[TICKETS] Inaktivitätserinnerung fehlgeschlagen: ' + error.message));
+      entry.lastInactivityReminderAt = now;
+      await ctx.db.set('tickets', ownerId, entry);
+    }
+  } finally {
+    ctx.ticketInactivityRunning = false;
+  }
+}
 
 function ticketNotificationRoleId(type) {
   return type === 'highteam'
@@ -127,12 +172,22 @@ export default {
   commands: [
     new SlashCommandBuilder().setName('ticketinfo').setDescription('Zeigt Informationen zu deinem offenen Ticket').toJSON(),
     new SlashCommandBuilder().setName('schliessungsanfrage').setDescription('Stellt im aktuellen Ticket eine Schließungsanfrage').addStringOption((option) => option.setName('grund').setDescription('Grund für die Schließung').setRequired(true).setMaxLength(800)).toJSON(),
+    new SlashCommandBuilder().setName('ticketprio').setDescription('Ändert die Priorität des aktuellen Tickets').addStringOption((option) => option.setName('stufe').setDescription('Neue Priorität').setRequired(true).addChoices({ name: 'Normal', value: 'normal' }, { name: 'Wichtig', value: 'wichtig' }, { name: 'Dringend', value: 'dringend' })).toJSON(),
+    new SlashCommandBuilder().setName('ticketnotiz').setDescription('Hinterlegt eine interne Notiz zum aktuellen Ticket').addStringOption((option) => option.setName('text').setDescription('Interne Notiz, nur im Ticket-Log').setRequired(true).setMaxLength(900)).toJSON(),
+    new SlashCommandBuilder().setName('ticketweiterleiten').setDescription('Leitet das aktuelle Ticket an einen Bereich weiter').addStringOption((option) => option.setName('ziel').setDescription('Zielbereich').setRequired(true).addChoices({ name: 'Support', value: 'support' }, { name: 'HighTeam', value: 'highteam' }, { name: 'Fraktion', value: 'fraction' }, { name: 'Entbannung', value: 'unban' }, { name: 'Leitung', value: 'leadership' })).addStringOption((option) => option.setName('grund').setDescription('Grund der Weiterleitung').setRequired(true).setMaxLength(500)).toJSON(),
+    new SlashCommandBuilder().setName('ticketuebergabe').setDescription('Übergibt das aktuelle Ticket an ein anderes Teammitglied').addUserOption((option) => option.setName('person').setDescription('Neuer Bearbeiter').setRequired(true)).toJSON(),
+    new SlashCommandBuilder().setName('ticketstatistik').setDescription('Zeigt die Ticket-Statistik').addUserOption((option) => option.setName('person').setDescription('Optional ein Teammitglied').setRequired(false)).toJSON(),
   ],
   async setup(ctx) {
     await sendPanel(ctx, 'tickets', 'TICKET_PANEL_CHANNEL_ID', {
       embeds: [brandedEmbed('Rheinland Netzwerk • Ticket-System', 'Wähle im Auswahlmenü genau eine Ticketart. Danach öffnet sich das passende Formular mit deinen Roblox- und Discord-Daten sowie deinem Anliegen.\n\n**Support** · Allgemeine Hilfe\n**HighTeam** · Anliegen an das HighTeam\n**Fraktion** · Fragen und Probleme zu Fraktionen\n**Entbannung** · Einspruch gegen einen Ban, inklusive Roblox-ID\n**Leitung** · Direkte Anliegen an Owner / Co-Owner')],
       components: [panelRow()],
     });
+    if (ctx.ticketInactivityTimer) clearInterval(ctx.ticketInactivityTimer);
+    ctx.ticketInactivityTimer = setInterval(() => {
+      void checkTicketInactivity(ctx).catch((error) => ctx.logger.error('[TICKETS] Inaktivitätsprüfung fehlgeschlagen: ' + error.stack));
+    }, 5 * 60 * 1000);
+    ctx.ticketInactivityTimer.unref?.();
   },
   async execute(interaction, ctx) {
     if (interaction.commandName === 'schliessungsanfrage') {
@@ -153,8 +208,105 @@ export default {
       await ticketReply(interaction, 'Schließungsanfrage erstellt', 'Die Schließungsanfrage wurde im Ticket veröffentlicht.');
       return;
     }
+    if (['ticketprio', 'ticketnotiz', 'ticketweiterleiten', 'ticketuebergabe'].includes(interaction.commandName)) {
+      const [ownerId, entry] = findTicketByChannel(ctx, interaction.channelId);
+      if (!entry || entry.status !== 'open') { await ticketReply(interaction, 'Kein offenes Ticket', 'Dieser Befehl muss in einem offenen Ticket verwendet werden.'); return; }
+      if (!isTicketStaff(interaction.member, entry.type)) { await ticketReply(interaction, 'Keine Berechtigung', 'Diese Ticket-Funktion ist nur für das zuständige Team verfügbar.'); return; }
+
+      if (interaction.commandName === 'ticketprio') {
+        const priority = interaction.options.getString('stufe', true);
+        const labels = { normal: 'Normal', wichtig: 'Wichtig', dringend: 'Dringend' };
+        entry.priority = priority;
+        entry.priorityUpdatedAt = Date.now();
+        entry.priorityUpdatedBy = interaction.user.id;
+        await ctx.db.set('tickets', ownerId, entry);
+        await interaction.channel.send(await attachAsset({ embeds: [brandedEmbed('Ticket-Priorität geändert', 'Neue Priorität: **' + labels[priority] + '**\nGeändert von: <@' + interaction.user.id + '>')] }, 'Ticket'));
+        await ticketReply(interaction, 'Priorität gespeichert', 'Die Priorität wurde auf **' + labels[priority] + '** gesetzt.');
+        return;
+      }
+
+      if (interaction.commandName === 'ticketnotiz') {
+        const note = interaction.options.getString('text', true).trim();
+        const logId = env('TICKET_LOG_CHANNEL_ID');
+        const logChannel = logId ? await ctx.client.channels.fetch(logId).catch(() => null) : null;
+        if (!logChannel?.isTextBased?.()) { await ticketReply(interaction, 'Ticket-Log nicht verfügbar', 'Die interne Notiz konnte nicht gespeichert werden, weil der Ticket-Log-Kanal nicht erreichbar ist.'); return; }
+        await logChannel.send(await attachAsset({ embeds: [brandedEmbed('Interne Ticket-Notiz', 'Ticket: <#' + interaction.channelId + '>\nErsteller: <@' + entry.ownerId + '>\nVerfasst von: <@' + interaction.user.id + '>\n\n' + note)], allowedMentions: { parse: [] } }, 'Ticket'));
+        await ticketReply(interaction, 'Interne Notiz gespeichert', 'Die Notiz wurde ausschließlich im Ticket-Log hinterlegt.');
+        return;
+      }
+
+      if (interaction.commandName === 'ticketweiterleiten') {
+        const nextType = interaction.options.getString('ziel', true);
+        const reason = interaction.options.getString('grund', true).trim();
+        if (!types[nextType] || nextType === entry.type) { await ticketReply(interaction, 'Weiterleitung nicht möglich', 'Wähle einen anderen gültigen Ticketbereich aus.'); return; }
+        let categoryId = env(types[nextType].category);
+        if (nextType === 'leadership' && !categoryId) categoryId = await ensureLeadershipCategory(interaction.guild, ctx);
+        const category = categoryId ? await interaction.guild.channels.fetch(categoryId).catch(() => null) : null;
+        if (!category || category.type !== ChannelType.GuildCategory) { await ticketReply(interaction, 'Zielkategorie nicht verfügbar', 'Die konfigurierte Ticket-Kategorie für ' + types[nextType].label + ' ist nicht erreichbar.'); return; }
+        const previousType = entry.type;
+        const nextRoles = staffRoles(nextType);
+        try {
+          await interaction.channel.setParent(category.id, { lockPermissions: false });
+          await interaction.channel.permissionOverwrites.set(ticketPermissionOverwrites(interaction.guild, entry.ownerId, ctx.client.user.id, nextRoles));
+        } catch (error) {
+          ctx.logger.error('[TICKETS] Weiterleitung von ' + interaction.channelId + ' fehlgeschlagen: ' + error.message);
+          await ticketReply(interaction, 'Weiterleitung fehlgeschlagen', 'Die Kanalberechtigungen oder Kategorie konnten nicht aktualisiert werden. Bitte prüfe die Bot-Rechte.');
+          return;
+        }
+        entry.type = nextType;
+        entry.forwardedFrom = previousType;
+        entry.forwardedAt = Date.now();
+        entry.forwardedBy = interaction.user.id;
+        await ctx.db.set('tickets', ownerId, entry);
+        const pingRoleId = ticketNotificationRoleId(nextType);
+        await interaction.channel.send(await attachAsset({ content: '<@' + entry.ownerId + '> <@&' + pingRoleId + '>', embeds: [brandedEmbed('Ticket weitergeleitet', 'Dieses Ticket wurde von **' + types[previousType].label + '** an **' + types[nextType].label + '** weitergeleitet.\n**Grund:** ' + reason)], allowedMentions: { users: [entry.ownerId], roles: [pingRoleId] } }, 'Ticket'));
+        await ticketReply(interaction, 'Ticket weitergeleitet', 'Das Ticket wurde an **' + types[nextType].label + '** übergeben.');
+        await sendLog(ctx, 'TICKET_LOG_CHANNEL_ID', 'Ticket weitergeleitet', 'Ticket: <#' + interaction.channelId + '>\nVon: ' + types[previousType].label + '\nAn: ' + types[nextType].label + '\nGrund: ' + reason + '\nAusgeführt von: <@' + interaction.user.id + '>');
+        return;
+      }
+
+      const newHandler = interaction.options.getUser('person', true);
+      const targetMember = await interaction.guild.members.fetch(newHandler.id).catch(() => null);
+      if (!targetMember || !isTicketStaff(targetMember, entry.type)) { await ticketReply(interaction, 'Ungültiger Bearbeiter', 'Die ausgewählte Person gehört nicht zum zuständigen Ticket-Team.'); return; }
+      if (newHandler.id === interaction.user.id) { await ticketReply(interaction, 'Keine Übergabe nötig', 'Du bist bereits der ausführende Bearbeiter.'); return; }
+      const previousHandler = entry.handlerId;
+      entry.handlerId = newHandler.id;
+      entry.handedOverAt = Date.now();
+      entry.handedOverBy = interaction.user.id;
+      await ctx.db.set('tickets', ownerId, entry);
+      await interaction.channel.send(await attachAsset({ embeds: [brandedEmbed('Ticket übergeben', 'Neuer Bearbeiter: <@' + newHandler.id + '>\nVorheriger Bearbeiter: ' + (previousHandler ? '<@' + previousHandler + '>' : 'Nicht zugeordnet') + '\nÜbergeben von: <@' + interaction.user.id + '>')] }, 'Ticket'));
+      await ticketReply(interaction, 'Ticket übergeben', 'Das Ticket wurde an <@' + newHandler.id + '> übergeben.');
+      await sendLog(ctx, 'TICKET_LOG_CHANNEL_ID', 'Ticket übergeben', 'Ticket: <#' + interaction.channelId + '>\nNeuer Bearbeiter: <@' + newHandler.id + '>\nÜbergeben von: <@' + interaction.user.id + '>');
+      return;
+    }
+
+    if (interaction.commandName === 'ticketstatistik') {
+      if (!isTicketStaff(interaction.member, 'support')) { await ticketReply(interaction, 'Keine Berechtigung', 'Ticket-Statistiken sind nur für das Team verfügbar.'); return; }
+      const target = interaction.options.getUser('person');
+      const records = ctx.db.all('tickets').map(([id, value]) => ({ ownerId: id, ...value }));
+      const relevant = target ? records.filter((ticket) => ticket.handlerId === target.id) : records;
+      const openCount = relevant.filter((ticket) => ticket.status === 'open').length;
+      const closedCount = relevant.filter((ticket) => ticket.status === 'closed').length;
+      const feedback = ctx.db.all('ticketFeedback').map(([, value]) => value).filter((value) => !target || value.handlerId === target.id);
+      const average = feedback.length ? (feedback.reduce((sum, value) => sum + Number(value.stars || 0), 0) / feedback.length).toFixed(2) : 'Noch keine Bewertungen';
+      const description = (target ? 'Bearbeiter: <@' + target.id + '>\n' : 'Gesamter Ticket-Bestand\n')
+        + '**Offen:** ' + openCount + '\n**Geschlossen:** ' + closedCount + '\n**Gesamt:** ' + relevant.length
+        + '\n**Bewertungen:** ' + feedback.length + '\n**Durchschnitt:** ' + average;
+      await ticketReply(interaction, 'Ticket-Statistik', description);
+      return;
+    }
+
     const ticket = ctx.db.get('tickets', interaction.user.id);
-    await ticketReply(interaction, ticket?.status === 'open' ? 'Dein Ticket' : 'Ticket-System', ticket?.status === 'open' ? `Dein offenes Ticket: <#${ticket.channelId}>` : 'Du kannst über das Ticket-Panel ein neues Ticket eröffnen.');
+    await ticketReply(interaction, ticket?.status === 'open' ? 'Dein Ticket' : 'Ticket-System', ticket?.status === 'open' ? 'Dein offenes Ticket: <#' + ticket.channelId + '>' : 'Du kannst über das Ticket-Panel ein neues Ticket eröffnen.');
+  },
+  async onMessage(message, ctx) {
+    if (!message.guild || message.author?.bot) return;
+    const [ownerId, entry] = findTicketByChannel(ctx, message.channelId);
+    if (!entry || entry.status !== 'open') return;
+    const now = Date.now();
+    if (now - Number(entry.lastActivityAt ?? 0) < 60_000) return;
+    entry.lastActivityAt = now;
+    await ctx.db.set('tickets', ownerId, entry);
   },
   async onInteraction(i, ctx) {
     if (i.isStringSelectMenu() && i.customId === 'ticket:type') {
@@ -204,7 +356,7 @@ export default {
           permissionOverwrites: ticketPermissionOverwrites(guild, i.user.id, ctx.client.user.id, roles),
           reason: `${types[type].label} Ticket von ${i.user.tag}`,
         });
-        const record = { channelId: channel.id, status: 'open', type, subject: form.subject, form, openedAt: Date.now(), ownerId: i.user.id, handlerId: null };
+        const record = { channelId: channel.id, status: 'open', type, subject: form.subject, form, openedAt: Date.now(), lastActivityAt: Date.now(), priority: 'normal', ownerId: i.user.id, handlerId: null };
         await ctx.db.set('tickets', i.user.id, record);
         const pingRoleId = ticketNotificationRoleId(type);
         const fields = [
@@ -245,10 +397,29 @@ export default {
       const closeReason = entry.closeRequest.reason;
       entry.status = 'closed'; entry.closedAt = Date.now(); entry.closeRequest = null;
       await ctx.db.set('tickets', ownerId, entry);
-      await ticketUpdate(i, 'Schließung bestätigt', `Die Schließung wurde von <@${i.user.id}> bestätigt. Das Ticket wird in 30 Sekunden gelöscht.`, { components: [] });
+      await ticketUpdate(i, 'Schließung bestätigt', `Die Schließung wurde von <@${i.user.id}> bestätigt. Das Ticket kann innerhalb von 30 Sekunden wieder geöffnet werden.`, { components: [reopenButtonRow()] });
       await i.channel.permissionOverwrites.edit(entry.ownerId, { SendMessages: false }).catch(() => null);
       await sendLog(ctx, 'TICKET_LOG_CHANNEL_ID', 'Ticket-Schließung bestätigt', `Ticket: <#${i.channelId}>\nGrund: ${closeReason}`);
-      setTimeout(() => i.channel.delete('Ticket nach bestätigter Schließung nach 30 Sekunden löschen').catch(() => null), 30000);
+      scheduleTicketDeletion(ctx, i.channel, 'Ticket nach bestätigter Schließung nach 30 Sekunden löschen');
+      return true;
+    }
+
+    if (i.isButton() && i.customId === 'ticket:reopen') {
+      const [ownerId, entry] = findTicketByChannel(ctx, i.channelId);
+      const timer = ctx.ticketDeletionTimers?.get(i.channelId);
+      if (!entry || entry.status !== 'closed' || !timer) { await ticketReply(i, 'Wiederöffnung nicht mehr möglich', 'Das Zeitfenster zum Wiederöffnen ist abgelaufen.'); return true; }
+      if (i.user.id !== entry.ownerId && !isTicketStaff(i.member, entry.type)) { await ticketReply(i, 'Keine Berechtigung', 'Nur der Ticket-Ersteller oder das zuständige Team darf das Ticket wieder öffnen.'); return true; }
+      clearTimeout(timer);
+      ctx.ticketDeletionTimers.delete(i.channelId);
+      entry.status = 'open';
+      entry.closedAt = null;
+      entry.reopenedAt = Date.now();
+      entry.reopenedBy = i.user.id;
+      entry.lastActivityAt = Date.now();
+      await ctx.db.set('tickets', ownerId, entry);
+      await i.channel.permissionOverwrites.edit(entry.ownerId, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true, AttachFiles: true }).catch((error) => ctx.logger.warn('[TICKETS] Ticket-Berechtigung konnte nicht wiederhergestellt werden: ' + error.message));
+      await ticketUpdate(i, 'Ticket wieder geöffnet', 'Das Ticket wurde innerhalb des Zeitfensters wieder geöffnet. Die Bearbeitung kann fortgesetzt werden.', { components: [ticketButtons(entry.handlerId)] });
+      await sendLog(ctx, 'TICKET_LOG_CHANNEL_ID', 'Ticket wieder geöffnet', 'Ticket: <#' + i.channelId + '>\nWieder geöffnet von: <@' + i.user.id + '>');
       return true;
     }
 
@@ -302,7 +473,7 @@ export default {
       entry.status = 'closed'; entry.closedAt = Date.now();
       if (i.user.id !== entry.ownerId && !entry.handlerId) entry.handlerId = i.user.id;
       await ctx.db.set('tickets', ownerId, entry);
-      await i.channel.send(await attachAsset({ embeds: [brandedEmbed('Ticket geschlossen', `Geschlossen von <@${i.user.id}>. Das Ticket wird in 30 Sekunden gelöscht.`)] }, 'Ticket'));
+      await i.channel.send(await attachAsset({ embeds: [brandedEmbed('Ticket geschlossen', `Geschlossen von <@${i.user.id}>. Das Ticket kann innerhalb von 30 Sekunden wieder geöffnet werden.`)], components: [reopenButtonRow()] }, 'Ticket'));
       await i.channel.permissionOverwrites.edit(entry.ownerId, { SendMessages: false }).catch(() => null);
       await ticketReply(i, 'Ticket geschlossen', 'Das Ticket wurde geschlossen. Es wird in 30 Sekunden gelöscht.');
 
@@ -328,7 +499,7 @@ export default {
       const owner = await ctx.client.users.fetch(entry.ownerId).catch(() => null);
       if (owner) await owner.send(await attachAsset({ embeds: [brandedEmbed('Support bewerten', 'Wie bewertest du deinen Support bei Rheinland Netzwerk?')], components: [ratingButtons] }, 'Ticket')).catch(() => null);
       await sendLog(ctx, 'TICKET_LOG_CHANNEL_ID', 'Ticket geschlossen', `Ticket von <@${entry.ownerId}>\nTicketart: ${types[entry.type]?.label ?? entry.type}\nBearbeiter: ${entry.handlerId ? `<@${entry.handlerId}>` : 'Nicht zugeordnet'}\nGeschlossen von: <@${i.user.id}>\nKanal-ID: ${i.channelId}`);
-      setTimeout(() => i.channel.delete('Ticket nach 30 Sekunden geschlossen').catch(() => null), 30000);
+      scheduleTicketDeletion(ctx, i.channel, 'Ticket nach 30 Sekunden geschlossen');
       return true;
     }
 
