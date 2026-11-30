@@ -186,8 +186,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await interaction.reply({ content: 'Diese Anwendung ist auf Rheinland Netzwerk nicht freigegeben.', ephemeral: true }).catch(() => null);
         return;
       }
-      const isTicketClosureCommand = interaction.commandName === 'schliessungsanfrage' && ctx.db.all('tickets').some(([, ticket]) => ticket.channelId === interaction.channelId && ticket.status === 'open');
-      if (!interaction.guildId || interaction.guildId !== configuredGuildId || (allowedChannelId && interaction.channelId !== allowedChannelId && !isTicketClosureCommand)) {
+      const ticketChannelCommands = new Set(['schliessungsanfrage', 'ticketprio', 'ticketnotiz', 'ticketweiterleiten', 'ticketuebergabe']);
+      const isOpenTicketCommand = ticketChannelCommands.has(interaction.commandName)
+        && ctx.db.all('tickets').some(([, ticket]) => ticket.channelId === interaction.channelId && ticket.status === 'open');
+      if (!interaction.guildId || interaction.guildId !== configuredGuildId || (allowedChannelId && interaction.channelId !== allowedChannelId && !isOpenTicketCommand)) {
         const reason = allowedChannelId
           ? 'Befehle sind ausschließlich in <#' + allowedChannelId + '> auf diesem Server erlaubt.'
           : 'Befehle sind ausschließlich auf dem konfigurierten Rheinland-Netzwerk-Server erlaubt.';
@@ -264,7 +266,8 @@ process.on('uncaughtException', (error) => {
 async function shutdown(signal) {
   ctx.shuttingDown = true;
   logger.warn(`[SHUTDOWN] ${signal} empfangen.`);
-  for (const timer of [ctx.shiftTimer, ctx.meetingTimer, ctx.teamListTimer, ctx.backupTimer, ctx.teamWarningTimer, ctx.supportCaseTimer]) if (timer) clearInterval(timer);
+  for (const timer of [ctx.shiftTimer, ctx.meetingTimer, ctx.teamListTimer, ctx.backupTimer, ctx.teamWarningTimer, ctx.supportCaseTimer, ctx.ticketInactivityTimer, ctx.holidayTimer]) if (timer) clearInterval(timer);
+  for (const timer of ctx.ticketDeletionTimers?.values?.() ?? []) clearTimeout(timer);
   client.destroy();
   process.exit(0);
 }
