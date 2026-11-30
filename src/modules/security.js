@@ -461,8 +461,8 @@ async function inspectAccountAge(member, ctx) {
   }
 
   await sendLog(ctx, 'SERVER_LOG_CHANNEL_ID', 'Neuer Discord-Account beigetreten',
-    'Mitglied: <@' + member.id + '>\\nAccount-Alter: ' + ageDays.toFixed(1) + ' Tage'
-    + '\\nMindestalter: ' + minimumDays + ' Tage\\nAktion: ' + action);
+    'Mitglied: <@' + member.id + '>\nAccount-Alter: ' + ageDays.toFixed(1) + ' Tage'
+    + '\nMindestalter: ' + minimumDays + ' Tage\nAktion: ' + action);
 }
 
 function extractLinks(content) {
@@ -481,20 +481,20 @@ function isAllowedExternalLink(rawUrl) {
   }
 }
 
-async function applyLinkGuard(message, ctx, content) {
+async function applyLinkGuard(message, ctx) {
   const links = extractLinks(message.content);
   if (!links.length) return false;
 
   if (bool('SCAM_LINK_GUARD_ENABLED', true)) {
     const baitPattern = /free\s*nitro|discord\s*nitro|steam\s*gift|claim.{0,30}(?:gift|reward|prize)|verify.{0,30}account|crypto\s*airdrop|wallet\s*connect/i;
     const suspiciousHost = links.some((link) => /(?:xn--|bit\.ly|tinyurl\.com|t\.co\/|cutt\.ly|rb\.gy|is\.gd)/i.test(link));
-    if (baitPattern.test(message.content) && (links.length > 0) || suspiciousHost && baitPattern.test(message.content)) {
+    if (baitPattern.test(message.content) && (links.length > 0 || suspiciousHost)) {
       await message.delete().catch(() => null);
       await message.member.timeout(int('SCAM_LINK_TIMEOUT_MINUTES', 60, 1, 1440) * 60_000,
         'Rheinland Sicherheit: verdächtiger Scam-Link').catch((error) =>
         ctx.logger.warn('[SCAM-SCHUTZ] Timeout für ' + message.author.id + ' fehlgeschlagen: ' + error.message));
       await sendLog(ctx, 'MOD_LOG_CHANNEL_ID', 'Verdächtiger Scam-Link blockiert',
-        'Mitglied: <@' + message.author.id + '>\\nKanal: <#' + message.channelId + '>\\nErkannte Links: ' + links.slice(0, 3).join(', '));
+        'Mitglied: <@' + message.author.id + '>\nKanal: <#' + message.channelId + '>\nErkannte Links: ' + links.slice(0, 3).join(', '));
       return true;
     }
   }
@@ -505,7 +505,7 @@ async function applyLinkGuard(message, ctx, content) {
     if (!allowedCodes.includes(inviteMatch[1].toLowerCase())) {
       await message.delete().catch(() => null);
       await sendLog(ctx, 'MOD_LOG_CHANNEL_ID', 'Nicht erlaubter Discord-Einladungslink entfernt',
-        'Mitglied: <@' + message.author.id + '>\\nKanal: <#' + message.channelId + '>');
+        'Mitglied: <@' + message.author.id + '>\nKanal: <#' + message.channelId + '>');
       return true;
     }
   }
@@ -513,7 +513,7 @@ async function applyLinkGuard(message, ctx, content) {
   if (bool('BLOCK_EXTERNAL_LINKS', false) && links.some((link) => !isAllowedExternalLink(link))) {
     await message.delete().catch(() => null);
     await sendLog(ctx, 'MOD_LOG_CHANNEL_ID', 'Nicht freigegebener externer Link entfernt',
-      'Mitglied: <@' + message.author.id + '>\\nKanal: <#' + message.channelId + '>');
+      'Mitglied: <@' + message.author.id + '>\nKanal: <#' + message.channelId + '>');
     return true;
   }
   return false;
@@ -610,7 +610,7 @@ export default {
       return;
     }
 
-    if (await applyLinkGuard(message, ctx, content)) return;
+    if (await applyLinkGuard(message, ctx)) return;
 
     if (!bool('ANTI_SPAM_ENABLED', true)) return;
     const key = message.guild.id + ':' + message.author.id;
