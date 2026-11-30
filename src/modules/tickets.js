@@ -370,6 +370,7 @@ export default {
           { name: 'Roblox-Name', value: form.robloxName.slice(0, 1024) || '—', inline: true },
           { name: 'Discord-Name', value: form.discordName.slice(0, 1024) || '—', inline: true },
           { name: 'Ticketart', value: types[type].label, inline: true },
+          { name: 'Priorität', value: 'Normal', inline: true },
           { name: 'Anliegen', value: form.details.slice(0, 1024) || '—' },
         ];
         const ticketEmbed = brandedEmbed(`Ticket: ${form.subject}`, 'Das Ticket wurde eröffnet. Ein Teammitglied kann es über „Ticket übernehmen“ annehmen.', { fields });
