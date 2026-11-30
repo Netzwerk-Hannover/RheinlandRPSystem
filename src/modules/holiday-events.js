@@ -208,7 +208,11 @@ function nextAnnouncement(now = new Date()) {
 }
 
 async function runHolidayScheduler(ctx) {
-  await checkAnnouncements(ctx);
+  try {
+    await checkAnnouncements(ctx);
+  } catch (error) {
+    ctx.logger.error('[FEIERTAGE] Ankündigungsprüfung fehlgeschlagen: ' + (error.stack ?? error.message));
+  }
   if (ctx.holidayTimer) clearTimeout(ctx.holidayTimer);
 
   const now = new Date();
