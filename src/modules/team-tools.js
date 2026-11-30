@@ -18,6 +18,11 @@ function dateKey(date) {
   return date.toISOString().slice(0, 10);
 }
 
+function todayDateKey() {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  return parts;
+}
+
 function buildTaskCommand() {
   return new SlashCommandBuilder().setName('teamaufgabe').setDescription('Verwaltet gemeinsame Team-Aufgaben')
     .addSubcommand((s) => s.setName('erstellen').setDescription('Erstellt eine Team-Aufgabe')
@@ -173,7 +178,7 @@ export default {
         }
         const absences = ctx.db.all('teamAbsences')
           .map(([, item]) => item)
-          .filter((item) => item.userId === target.id && item.status === 'active')
+          .filter((item) => item.userId === target.id && item.status === 'active' && item.endDate >= todayDateKey())
           .sort((a, b) => a.startDate.localeCompare(b.startDate));
         const description = absences.length
           ? absences.map((item) => '**' + item.startDate + ' bis ' + item.endDate + '**\nGrund: ' + item.reason).join('\n\n')
