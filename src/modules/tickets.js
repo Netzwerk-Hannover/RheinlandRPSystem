@@ -28,6 +28,7 @@ const panelRow = () => new ActionRowBuilder().addComponents(
 );
 const ticketButtons = () => new ActionRowBuilder().addComponents(
   new ButtonBuilder().setCustomId('ticket:claim').setLabel('Ticket übernehmen').setStyle(ButtonStyle.Primary),
+  new ButtonBuilder().setCustomId('ticket:close-request').setLabel('Schließungsanfrage').setStyle(ButtonStyle.Secondary),
   new ButtonBuilder().setCustomId('ticket:close').setLabel('Ticket schließen').setStyle(ButtonStyle.Danger),
 );
 
@@ -109,7 +110,10 @@ async function ensureLeadershipCategory(guild, ctx) {
 
 export default {
   name: 'tickets',
-  commands: [new SlashCommandBuilder().setName('ticketinfo').setDescription('Zeigt Informationen zu deinem offenen Ticket').toJSON()],
+  commands: [
+    new SlashCommandBuilder().setName('ticketinfo').setDescription('Zeigt Informationen zu deinem offenen Ticket').toJSON(),
+    new SlashCommandBuilder().setName('schliessungsanfrage').setDescription('Stellt im aktuellen Ticket eine Schließungsanfrage').addStringOption((option) => option.setName('grund').setDescription('Grund für die Schließung').setRequired(true).setMaxLength(800)).toJSON(),
+  ],
   async setup(ctx) {
     await sendPanel(ctx, 'tickets', 'TICKET_PANEL_CHANNEL_ID', {
       embeds: [brandedEmbed('Rheinland Netzwerk • Ticket-System', 'Wähle im Auswahlmenü genau eine Ticketart. Danach öffnet sich das passende Formular mit deinen Roblox- und Discord-Daten sowie deinem Anliegen.\n\n**Support** · Allgemeine Hilfe\n**HighTeam** · Anliegen an das HighTeam\n**Fraktion** · Fragen und Probleme zu Fraktionen\n**Entbannung** · Einspruch gegen einen Ban, inklusive Roblox-ID\n**Leitung** · Direkte Anliegen an Owner / Co-Owner')],
@@ -117,6 +121,23 @@ export default {
     });
   },
   async execute(interaction, ctx) {
+    if (interaction.commandName === 'schliessungsanfrage') {
+      const found = ctx.db.all('tickets').find(([, value]) => value.channelId === interaction.channelId);
+      const [ownerId, entry] = found ?? [];
+      if (!entry || entry.status !== 'open') { await interaction.reply({ content: 'Dieser Befehl funktioniert nur in einem offenen Ticket.', ephemeral: true }); return; }
+      if (interaction.user.id !== entry.ownerId && !isTicketStaff(interaction.member, entry.type)) { await interaction.reply({ content: 'Nur der Ticket-Ersteller oder das zuständige Team kann eine Schließungsanfrage stellen.', ephemeral: true }); return; }
+      if (entry.closeRequest) { await interaction.reply({ content: 'Für dieses Ticket besteht bereits eine offene Schließungsanfrage.', ephemeral: true }); return; }
+      const reason = interaction.options.getString('grund', true).trim();
+      entry.closeRequest = { requesterId: interaction.user.id, reason, createdAt: Date.now() };
+      await ctx.db.set('tickets', ownerId, entry);
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('ticket:close-approve').setLabel('Schließung zustimmen').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId('ticket:close-deny').setLabel('Ablehnen').setStyle(ButtonStyle.Secondary),
+      );
+      await interaction.channel.send({ embeds: [brandedEmbed('Schließungsanfrage', `Anfrage von <@${interaction.user.id}>\n**Grund:** ${reason}\n\nDie andere beteiligte Person muss der Schließung zustimmen.`)], components: [row], allowedMentions: { users: [interaction.user.id] } });
+      await interaction.reply({ content: 'Schließungsanfrage wurde im Ticket veröffentlicht.', ephemeral: true });
+      return;
+    }
     const ticket = ctx.db.get('tickets', interaction.user.id);
     await interaction.reply({ content: ticket?.status === 'open' ? `Dein Ticket ist hier: <#${ticket.channelId}>` : 'Du kannst über das Ticket-Panel ein neues Ticket eröffnen.', ephemeral: true });
   },
@@ -193,15 +214,61 @@ export default {
       return true;
     }
 
+    if (i.isButton() && ['ticket:close-approve', 'ticket:close-deny'].includes(i.customId)) {
+      const found = ctx.db.all('tickets').find(([, value]) => value.channelId === i.channelId);
+      const [ownerId, entry] = found ?? [];
+      if (!entry?.closeRequest || entry.status !== 'open') { await i.reply({ content: 'Es gibt keine offene Schließungsanfrage.', ephemeral: true }); return true; }
+      const requesterId = entry.closeRequest.requesterId;
+      const otherParty = i.user.id === entry.ownerId || (requesterId === entry.ownerId && isTicketStaff(i.member, entry.type));
+      if (i.user.id === requesterId || !otherParty) { await i.reply({ content: 'Nur die andere beteiligte Person darf über diese Anfrage entscheiden.', ephemeral: true }); return true; }
+      if (i.customId === 'ticket:close-deny') {
+        entry.closeRequest = null;
+        await ctx.db.set('tickets', ownerId, entry);
+        await i.update({ content: `Schließungsanfrage von <@${requesterId}> wurde abgelehnt.`, embeds: [], components: [] });
+        return true;
+      }
+      entry.status = 'closed'; entry.closedAt = Date.now(); entry.closeRequest = null;
+      await ctx.db.set('tickets', ownerId, entry);
+      await i.update({ content: `Schließung wurde von <@${i.user.id}> bestätigt. Ticket wird in 30 Sekunden gelöscht.`, embeds: [], components: [] });
+      await i.channel.permissionOverwrites.edit(entry.ownerId, { SendMessages: false }).catch(() => null);
+      await sendLog(ctx, 'TICKET_LOG_CHANNEL_ID', 'Ticket-Schließung bestätigt', `Ticket: <#${i.channelId}>\nGrund: ${entry.closeRequest?.reason ?? 'Schließungsanfrage'}`);
+      setTimeout(() => i.channel.delete('Ticket nach bestätigter Schließung nach 30 Sekunden löschen').catch(() => null), 30000);
+      return true;
+    }
+
+    if (i.isButton() && i.customId === 'ticket:close-request') {
+      const modal = new ModalBuilder().setCustomId('ticket:close-request-modal').setTitle('Schließungsanfrage');
+      modal.addComponents(makeField('reason', 'Grund für die Schließung', TextInputStyle.Paragraph, true, 800));
+      await i.showModal(modal);
+      return true;
+    }
+
+    if (i.isModalSubmit() && i.customId === 'ticket:close-request-modal') {
+      const found = ctx.db.all('tickets').find(([, value]) => value.channelId === i.channelId);
+      const [ownerId, entry] = found ?? [];
+      if (!entry || entry.status !== 'open') { await i.reply({ content: 'Dieses Ticket ist nicht offen.', ephemeral: true }); return true; }
+      if (i.user.id !== entry.ownerId && !isTicketStaff(i.member, entry.type)) { await i.reply({ content: 'Nur der Ticket-Ersteller oder das zuständige Team kann eine Schließungsanfrage stellen.', ephemeral: true }); return true; }
+      if (entry.closeRequest) { await i.reply({ content: 'Es besteht bereits eine offene Schließungsanfrage.', ephemeral: true }); return true; }
+      const reason = i.fields.getTextInputValue('reason').trim();
+      entry.closeRequest = { requesterId: i.user.id, reason, createdAt: Date.now() };
+      await ctx.db.set('tickets', ownerId, entry);
+      const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('ticket:close-approve').setLabel('Schließung zustimmen').setStyle(ButtonStyle.Danger), new ButtonBuilder().setCustomId('ticket:close-deny').setLabel('Ablehnen').setStyle(ButtonStyle.Secondary));
+      await i.channel.send({ embeds: [brandedEmbed('Schließungsanfrage', `Anfrage von <@${i.user.id}>\n**Grund:** ${reason}\n\nDie andere beteiligte Person muss der Schließung zustimmen.`)], components: [row], allowedMentions: { users: [i.user.id] } });
+      await i.reply({ content: 'Schließungsanfrage wurde im Ticket veröffentlicht.', ephemeral: true });
+      return true;
+    }
+
     if (i.isButton() && i.customId === 'ticket:claim') {
       const found = ctx.db.all('tickets').find(([, value]) => value.channelId === i.channelId);
       const [ownerId, entry] = found ?? [];
       if (!entry || entry.status !== 'open') { await i.reply({ content: 'Dieses Ticket ist nicht mehr offen.', ephemeral: true }); return true; }
       if (!isTicketStaff(i.member, entry.type)) { await i.reply({ content: 'Nur das zuständige Team kann ein Ticket übernehmen.', ephemeral: true }); return true; }
       if (entry.handlerId && entry.handlerId !== i.user.id) { await i.reply({ content: `Dieses Ticket wird bereits von <@${entry.handlerId}> bearbeitet.`, ephemeral: true }); return true; }
+      if (entry.handlerId) { await i.reply({ content: `Dieses Ticket wurde bereits von <@${entry.handlerId}> übernommen.`, ephemeral: true }); return true; }
       entry.handlerId = i.user.id;
       entry.claimedAt = Date.now();
       await ctx.db.set('tickets', ownerId, entry);
+      await i.message.edit({ components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('ticket:claim').setLabel(`Übernommen von ${i.user.username}`.slice(0, 80)).setStyle(ButtonStyle.Primary).setDisabled(true), new ButtonBuilder().setCustomId('ticket:close-request').setLabel('Schließungsanfrage').setStyle(ButtonStyle.Secondary), new ButtonBuilder().setCustomId('ticket:close').setLabel('Ticket schließen').setStyle(ButtonStyle.Danger))] }).catch(() => null);
       await i.reply({ content: 'Du hast dieses Ticket übernommen.', ephemeral: true });
       await i.channel.send(await attachAsset({ embeds: [brandedEmbed('Ticket übernommen', `Zuständiges Teammitglied: <@${i.user.id}>`)] }, 'Ticket'));
       await sendLog(ctx, 'TICKET_LOG_CHANNEL_ID', 'Ticket übernommen', `Ticket: <#${i.channelId}>\nBearbeiter: <@${i.user.id}>`);
@@ -218,7 +285,7 @@ export default {
       entry.status = 'closed'; entry.closedAt = Date.now();
       if (i.user.id !== entry.ownerId && !entry.handlerId) entry.handlerId = i.user.id;
       await ctx.db.set('tickets', ownerId, entry);
-      await i.channel.send(await attachAsset({ embeds: [brandedEmbed('Ticket geschlossen', `Geschlossen von <@${i.user.id}>. Die Bewertung wird per Direktnachricht angefragt.`)] }, 'Ticket'));
+      await i.channel.send(await attachAsset({ embeds: [brandedEmbed('Ticket geschlossen', `Geschlossen von <@${i.user.id}>. Das Ticket wird in 30 Sekunden gelöscht.`)] }, 'Ticket'));
       await i.channel.permissionOverwrites.edit(entry.ownerId, { SendMessages: false }).catch(() => null);
       await i.reply({ content: 'Ticket wurde geschlossen.', ephemeral: true });
 
@@ -244,6 +311,7 @@ export default {
       const owner = await ctx.client.users.fetch(entry.ownerId).catch(() => null);
       await owner?.send({ content: 'Wie bewertest du deinen Support bei Rheinland Netzwerk?', components: [ratingButtons] }).catch(() => null);
       await sendLog(ctx, 'TICKET_LOG_CHANNEL_ID', 'Ticket geschlossen', `Ticket von <@${entry.ownerId}>\nTicketart: ${types[entry.type]?.label ?? entry.type}\nBearbeiter: ${entry.handlerId ? `<@${entry.handlerId}>` : 'Nicht zugeordnet'}\nGeschlossen von: <@${i.user.id}>\nKanal-ID: ${i.channelId}`);
+      setTimeout(() => i.channel.delete('Ticket nach 30 Sekunden geschlossen').catch(() => null), 30000);
       return true;
     }
 
