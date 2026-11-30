@@ -66,9 +66,13 @@ async function checkTicketInactivity(ctx) {
       if (entry.lastInactivityReminderAt && now - entry.lastInactivityReminderAt < cooldown) continue;
       const channel = await ctx.client.channels.fetch(entry.channelId).catch(() => null);
       if (!channel?.isTextBased?.()) continue;
-      await channel.send(await attachAsset({
+      const reminder = await channel.send(await attachAsset({
         embeds: [brandedEmbed('Ticket wartet auf Rückmeldung', 'In diesem Ticket gab es seit längerer Zeit keine neue Nachricht. Bitte gib kurz Bescheid, ob du noch Unterstützung benötigst oder ob das Anliegen erledigt ist.')],
-      }, 'Ticket')).catch((error) => ctx.logger.warn('[TICKETS] Inaktivitätserinnerung fehlgeschlagen: ' + error.message));
+      }, 'Ticket')).catch((error) => {
+        ctx.logger.warn('[TICKETS] Inaktivitätserinnerung fehlgeschlagen: ' + error.message);
+        return null;
+      });
+      if (!reminder) continue;
       entry.lastInactivityReminderAt = now;
       await ctx.db.set('tickets', ownerId, entry);
     }
