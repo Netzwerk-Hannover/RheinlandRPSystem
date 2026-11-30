@@ -263,7 +263,7 @@ process.on('uncaughtException', (error) => {
 async function shutdown(signal) {
   ctx.shuttingDown = true;
   logger.warn(`[SHUTDOWN] ${signal} empfangen.`);
-  for (const timer of [ctx.shiftTimer, ctx.meetingTimer, ctx.teamListTimer, ctx.backupTimer, ctx.teamWarningTimer]) if (timer) clearInterval(timer);
+  for (const timer of [ctx.shiftTimer, ctx.meetingTimer, ctx.teamListTimer, ctx.backupTimer, ctx.teamWarningTimer, ctx.supportCaseTimer]) if (timer) clearInterval(timer);
   client.destroy();
   process.exit(0);
 }
