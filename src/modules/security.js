@@ -413,6 +413,112 @@ async function triggerHoneypot(message, ctx) {
   }
 }
 
+function memberImpersonatesOfficialName(member) {
+  if (!bool('IMPERSONATION_NAME_GUARD_ENABLED', true)) return false;
+  const name = normalized(member.displayName ?? member.user.username);
+  const officialNames = list('PROTECTED_DISPLAY_NAMES');
+  const defaults = ['owner', 'administrator', 'admin', 'projektleitung', 'serverteam', 'highteam'];
+  const candidates = officialNames.length ? officialNames.map(normalized) : defaults;
+  const isTrusted = isStaff(member)
+    || [env('SERVER_TEAM_ROLE_ID'), env('HIGH_TEAM_ROLE_ID')].filter(Boolean).some((id) => member.roles.cache.has(id));
+  return !isTrusted && candidates.includes(name);
+}
+
+async function inspectMemberIdentity(member, ctx) {
+  if (!memberImpersonatesOfficialName(member)) return false;
+  const warningKey = member.guild.id + ':' + member.id + ':' + normalized(member.displayName);
+  if (impersonationWarnings.has(warningKey)) return true;
+  impersonationWarnings.add(warningKey);
+
+  const quarantineRoleId = env('RAID_QUARANTINE_ROLE_ID');
+  if (quarantineRoleId) {
+    await member.roles.add(quarantineRoleId, 'Rheinland Sicherheit: möglicher Identitätsmissbrauch').catch((error) =>
+      ctx.logger.warn('[IDENTITÄTSSCHUTZ] Quarantäne für ' + member.id + ' fehlgeschlagen: ' + error.message));
+  }
+  await sendLog(ctx, 'MOD_LOG_CHANNEL_ID', 'Möglicher Identitätsmissbrauch',
+    'Mitglied: <@' + member.id + '> (' + member.user.tag + ')\nAnzeigename: ' + member.displayName
+    + '\nQuarantäne-Rolle: ' + (quarantineRoleId ? '<@&' + quarantineRoleId + '>' : 'nicht konfiguriert'));
+  return true;
+}
+
+async function inspectAccountAge(member, ctx) {
+  if (!bool('ACCOUNT_AGE_GUARD_ENABLED', true)) return;
+  const minimumDays = int('ACCOUNT_AGE_MIN_DAYS', 7, 1, 365);
+  const createdAt = Number(member.user.createdTimestamp);
+  if (!Number.isFinite(createdAt)) return;
+  const ageDays = (Date.now() - createdAt) / 86_400_000;
+  if (ageDays >= minimumDays) return;
+
+  const action = env('ACCOUNT_AGE_ACTION', 'log').toLowerCase();
+  const quarantineRoleId = env('RAID_QUARANTINE_ROLE_ID');
+  if (action === 'quarantine' && quarantineRoleId) {
+    await member.roles.add(quarantineRoleId, 'Rheinland Sicherheit: sehr neuer Discord-Account').catch((error) =>
+      ctx.logger.warn('[ACCOUNT-ALTER] Quarantäne für ' + member.id + ' fehlgeschlagen: ' + error.message));
+  } else if (action === 'timeout') {
+    await member.timeout(int('ACCOUNT_AGE_TIMEOUT_MINUTES', 10, 1, 1440) * 60_000,
+      'Rheinland Sicherheit: Account-Alter unter der konfigurierten Mindestgrenze').catch((error) =>
+      ctx.logger.warn('[ACCOUNT-ALTER] Timeout für ' + member.id + ' fehlgeschlagen: ' + error.message));
+  }
+
+  await sendLog(ctx, 'SERVER_LOG_CHANNEL_ID', 'Neuer Discord-Account beigetreten',
+    'Mitglied: <@' + member.id + '>\\nAccount-Alter: ' + ageDays.toFixed(1) + ' Tage'
+    + '\\nMindestalter: ' + minimumDays + ' Tage\\nAktion: ' + action);
+}
+
+function extractLinks(content) {
+  return String(content ?? '').match(/https?:\/\/[^\s<>()]+|www\.[^\s<>()]+/gi) ?? [];
+}
+
+function isAllowedExternalLink(rawUrl) {
+  const allowedDomains = list('ALLOWED_LINK_DOMAINS').map((domain) => domain.toLowerCase());
+  if (!allowedDomains.length) return false;
+  try {
+    const url = new URL(rawUrl.startsWith('www.') ? 'https://' + rawUrl : rawUrl);
+    const hostname = url.hostname.toLowerCase();
+    return allowedDomains.some((domain) => hostname === domain || hostname.endsWith('.' + domain));
+  } catch {
+    return false;
+  }
+}
+
+async function applyLinkGuard(message, ctx, content) {
+  const links = extractLinks(message.content);
+  if (!links.length) return false;
+
+  if (bool('SCAM_LINK_GUARD_ENABLED', true)) {
+    const baitPattern = /free\s*nitro|discord\s*nitro|steam\s*gift|claim.{0,30}(?:gift|reward|prize)|verify.{0,30}account|crypto\s*airdrop|wallet\s*connect/i;
+    const suspiciousHost = links.some((link) => /(?:xn--|bit\.ly|tinyurl\.com|t\.co\/|cutt\.ly|rb\.gy|is\.gd)/i.test(link));
+    if (baitPattern.test(message.content) && (links.length > 0) || suspiciousHost && baitPattern.test(message.content)) {
+      await message.delete().catch(() => null);
+      await message.member.timeout(int('SCAM_LINK_TIMEOUT_MINUTES', 60, 1, 1440) * 60_000,
+        'Rheinland Sicherheit: verdächtiger Scam-Link').catch((error) =>
+        ctx.logger.warn('[SCAM-SCHUTZ] Timeout für ' + message.author.id + ' fehlgeschlagen: ' + error.message));
+      await sendLog(ctx, 'MOD_LOG_CHANNEL_ID', 'Verdächtiger Scam-Link blockiert',
+        'Mitglied: <@' + message.author.id + '>\\nKanal: <#' + message.channelId + '>\\nErkannte Links: ' + links.slice(0, 3).join(', '));
+      return true;
+    }
+  }
+
+  const inviteMatch = message.content.match(/(?:https?:\/\/)?(?:www\.)?(?:discord\.gg|discord\.com\/invite)\/([a-z0-9-]+)/i);
+  if (inviteMatch && bool('BLOCK_DISCORD_INVITES', true)) {
+    const allowedCodes = list('ALLOWED_DISCORD_INVITE_CODES').map((code) => code.toLowerCase());
+    if (!allowedCodes.includes(inviteMatch[1].toLowerCase())) {
+      await message.delete().catch(() => null);
+      await sendLog(ctx, 'MOD_LOG_CHANNEL_ID', 'Nicht erlaubter Discord-Einladungslink entfernt',
+        'Mitglied: <@' + message.author.id + '>\\nKanal: <#' + message.channelId + '>');
+      return true;
+    }
+  }
+
+  if (bool('BLOCK_EXTERNAL_LINKS', false) && links.some((link) => !isAllowedExternalLink(link))) {
+    await message.delete().catch(() => null);
+    await sendLog(ctx, 'MOD_LOG_CHANNEL_ID', 'Nicht freigegebener externer Link entfernt',
+      'Mitglied: <@' + message.author.id + '>\\nKanal: <#' + message.channelId + '>');
+    return true;
+  }
+  return false;
+}
+
 export default {
   name: 'raid-nuke-spam-honeypot-schutz',
   async setup(ctx) {
@@ -443,6 +549,8 @@ export default {
   async onMemberAdd(member, ctx) {
     if (await enforceProjectExclusion(member, ctx)) return;
     if (await removeUnauthorizedBot(member, ctx)) return;
+    await inspectAccountAge(member, ctx);
+    await inspectMemberIdentity(member, ctx);
     if (!bool('ANTI_RAID_ENABLED', true)) return;
 
     const now = Date.now();
@@ -466,6 +574,9 @@ export default {
         ' Sekunden. Neues Mitglied: <@' + member.id + '>. Quarantäne/Timeout wurden ausgelöst.',
       );
     }
+  },
+  async onMemberUpdate(oldMember, newMember, ctx) {
+    if (oldMember.displayName !== newMember.displayName) await inspectMemberIdentity(newMember, ctx);
   },
   async onMessage(message, ctx) {
     if (!message.guild) return;
@@ -498,6 +609,8 @@ export default {
       );
       return;
     }
+
+    if (await applyLinkGuard(message, ctx, content)) return;
 
     if (!bool('ANTI_SPAM_ENABLED', true)) return;
     const key = message.guild.id + ':' + message.author.id;
