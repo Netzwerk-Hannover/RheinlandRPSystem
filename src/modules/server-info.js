@@ -16,7 +16,7 @@ export default {
   name: 'servercode-emed',
   commands: [new SlashCommandBuilder().setName('servercode').setDescription('Zeigt den Rheinland-Netzwerk-Servercode und den Beitrittsweg').toJSON()],
   async setup(ctx) {
-    await sendPanel(ctx, 'server-info', 'SERVER_INFO_CHANNEL_ID', {
+    await sendPanel(ctx, 'server-info', 'SERVER_CODE_CHANNEL_ID', {
       embeds: [brandedEmbed('Rheinland Netzwerk • Server-Code', description())],
     });
   },
