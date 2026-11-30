@@ -36,14 +36,14 @@ const reopenButtonRow = () => new ActionRowBuilder().addComponents(
   new ButtonBuilder().setCustomId('ticket:reopen').setLabel('Ticket wieder öffnen').setStyle(ButtonStyle.Success),
 );
 
-function scheduleTicketDeletion(ctx, channel, reason) {
+function scheduleTicketDeletion(ctx, channel, reason, delayMs = 30_000) {
   ctx.ticketDeletionTimers ??= new Map();
   const existing = ctx.ticketDeletionTimers.get(channel.id);
   if (existing) clearTimeout(existing);
   const timer = setTimeout(async () => {
     ctx.ticketDeletionTimers.delete(channel.id);
     await channel.delete(reason).catch((error) => ctx.logger.warn('[TICKETS] Ticket ' + channel.id + ' konnte nicht automatisch gelöscht werden: ' + error.message));
-  }, 30_000);
+  }, Math.max(0, delayMs));
   timer.unref?.();
   ctx.ticketDeletionTimers.set(channel.id, timer);
 }
@@ -183,6 +183,13 @@ export default {
       embeds: [brandedEmbed('Rheinland Netzwerk • Ticket-System', 'Wähle im Auswahlmenü genau eine Ticketart. Danach öffnet sich das passende Formular mit deinen Roblox- und Discord-Daten sowie deinem Anliegen.\n\n**Support** · Allgemeine Hilfe\n**HighTeam** · Anliegen an das HighTeam\n**Fraktion** · Fragen und Probleme zu Fraktionen\n**Entbannung** · Einspruch gegen einen Ban, inklusive Roblox-ID\n**Leitung** · Direkte Anliegen an Owner / Co-Owner')],
       components: [panelRow()],
     });
+    ctx.ticketDeletionTimers ??= new Map();
+    for (const [, entry] of ctx.db.all('tickets')) {
+      if (entry.status !== 'closed' || !entry.closedAt || !entry.channelId) continue;
+      const remaining = 30_000 - (Date.now() - entry.closedAt);
+      const channel = await ctx.client.channels.fetch(entry.channelId).catch(() => null);
+      if (channel && remaining <= 30_000) scheduleTicketDeletion(ctx, channel, 'Geschlossenes Ticket nach 30 Sekunden bereinigen', remaining);
+    }
     if (ctx.ticketInactivityTimer) clearInterval(ctx.ticketInactivityTimer);
     ctx.ticketInactivityTimer = setInterval(() => {
       void checkTicketInactivity(ctx).catch((error) => ctx.logger.error('[TICKETS] Inaktivitätsprüfung fehlgeschlagen: ' + error.stack));
@@ -281,7 +288,7 @@ export default {
     }
 
     if (interaction.commandName === 'ticketstatistik') {
-      if (!isTicketStaff(interaction.member, 'support')) { await ticketReply(interaction, 'Keine Berechtigung', 'Ticket-Statistiken sind nur für das Team verfügbar.'); return; }
+      if (!Object.keys(types).some((type) => isTicketStaff(interaction.member, type))) { await ticketReply(interaction, 'Keine Berechtigung', 'Ticket-Statistiken sind nur für das Team verfügbar.'); return; }
       const target = interaction.options.getUser('person');
       const records = ctx.db.all('tickets').map(([id, value]) => ({ ownerId: id, ...value }));
       const relevant = target ? records.filter((ticket) => ticket.handlerId === target.id) : records;
