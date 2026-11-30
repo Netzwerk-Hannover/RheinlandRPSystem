@@ -86,10 +86,11 @@ function scheduleFor(kind, year) {
   const month = kind === 'christmas' ? 12 : 1;
   const day = kind === 'christmas' ? 24 : 1;
   const start = berlinTimeToUtc(year, month, day, config.hour, config.minute);
+  const eventStart = kind === 'newyear' ? berlinTimeToUtc(year - 1, 12, 31, 23, 45) : start;
   const endParts = config.end(year);
   const endYear = endParts.year ?? year;
   const end = berlinTimeToUtc(endYear, endParts.month, endParts.day, endParts.hour, endParts.minute);
-  return { kind, year, start, end, ...config };
+  return { kind, year, start, eventStart, end, ...config };
 }
 
 function nextSchedule(kind, now = new Date()) {
@@ -114,14 +115,14 @@ async function ensureUpcomingEvents(guild, ctx) {
     const schedule = nextSchedule(kind);
     const name = schedule.eventName(schedule.year);
     const alreadyExists = existing.some((event) =>
-      event.name === name && Math.abs(event.scheduledStartTimestamp - schedule.start.getTime()) < 60_000);
+      event.name === name && Math.abs(event.scheduledStartTimestamp - schedule.eventStart.getTime()) < 60_000);
     if (alreadyExists) continue;
 
     try {
       await guild.scheduledEvents.create({
         name,
         description: schedule.eventDescription,
-        scheduledStartTime: schedule.start,
+        scheduledStartTime: schedule.eventStart,
         scheduledEndTime: schedule.end,
         privacyLevel: GuildScheduledEventPrivacyLevel.GuildOnly,
         entityType: GuildScheduledEventEntityType.External,
