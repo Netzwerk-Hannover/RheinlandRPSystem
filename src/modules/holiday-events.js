@@ -7,7 +7,7 @@ import { brandedEmbed, toComponentsV2Payload } from '../core/brand.js';
 
 const TIME_ZONE = 'Europe/Berlin';
 const ANNOUNCEMENT_CHANNEL_DEFAULT = '1572615493171281969';
-const CHECK_INTERVAL_MS = 15 * 1000;
+const MAX_EVENT_REFRESH_DELAY_MS = 6 * 60 * 60 * 1000;
 const EVENT_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const SEND_GRACE_MS = 24 * 60 * 60 * 1000;
 
@@ -197,15 +197,36 @@ async function checkAnnouncements(ctx) {
   }
 }
 
+
+function nextAnnouncement(now = new Date()) {
+  const year = localParts(now).year;
+  const schedules = Object.keys(HOLIDAYS).map((kind) => {
+    const current = scheduleFor(kind, year);
+    return current.start > now ? current : scheduleFor(kind, year + 1);
+  });
+  return schedules.sort((a, b) => a.start - b.start)[0];
+}
+
+async function runHolidayScheduler(ctx) {
+  await checkAnnouncements(ctx);
+  if (ctx.holidayTimer) clearTimeout(ctx.holidayTimer);
+
+  const now = new Date();
+  const next = nextAnnouncement(now);
+  const untilAnnouncement = Math.max(1000, next.start.getTime() - now.getTime());
+  const delay = Math.min(untilAnnouncement, MAX_EVENT_REFRESH_DELAY_MS);
+
+  ctx.holidayTimer = setTimeout(() => {
+    void runHolidayScheduler(ctx).catch((error) =>
+      ctx.logger.error('[FEIERTAGE] Geplante Prüfung fehlgeschlagen: ' + error.stack));
+  }, delay);
+  ctx.holidayTimer.unref?.();
+}
+
 export default {
   name: 'feiertags-automation',
   async setup(ctx) {
-    await checkAnnouncements(ctx);
-    if (ctx.holidayTimer) clearInterval(ctx.holidayTimer);
-    ctx.holidayTimer = setInterval(() => {
-      void checkAnnouncements(ctx).catch((error) =>
-        ctx.logger.error('[FEIERTAGE] Prüfung fehlgeschlagen: ' + error.stack));
-    }, CHECK_INTERVAL_MS);
-    ctx.holidayTimer.unref?.();
+    if (ctx.holidayTimer) clearTimeout(ctx.holidayTimer);
+    await runHolidayScheduler(ctx);
   },
 };
