@@ -227,6 +227,7 @@ export default {
         await i.update({ content: `Schließungsanfrage von <@${requesterId}> wurde abgelehnt.`, embeds: [], components: [] });
         return true;
       }
+      const closeReason = entry.closeRequest.reason;
       entry.status = 'closed'; entry.closedAt = Date.now(); entry.closeRequest = null;
       await ctx.db.set('tickets', ownerId, entry);
       await i.update({ content: `Schließung wurde von <@${i.user.id}> bestätigt. Ticket wird in 30 Sekunden gelöscht.`, embeds: [], components: [] });
